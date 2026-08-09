@@ -1,0 +1,553 @@
+/**
+ * @jest-environment node
+ *
+ * Keeps OpenAPI domain paths and Jest allow/deny + tenant isolation coverage
+ * aligned with the maid SaaS API surface (Phases 1–3).
+ */
+
+process.env.JWT_SECRET = 'test-jwt-secret';
+process.env.NODE_ENV = 'test';
+process.env.EMAIL_PROVIDER = 'memory';
+
+const fs = require('fs');
+const path = require('path');
+const request = require('supertest');
+const bcrypt = require('bcryptjs');
+const {
+  connectTestDatabase,
+  disconnectTestDatabase,
+  clearDatabase,
+  createTestApp,
+  seedUnprivilegedUser,
+} = require('./helpers/apiTestUtils');
+const Company = require('../api/models/Company');
+const Membership = require('../api/models/Membership');
+const MaidProfile = require('../api/models/MaidProfile');
+const ClientProfile = require('../api/models/ClientProfile');
+const Locality = require('../api/models/Locality');
+const RatePeriod = require('../api/models/RatePeriod');
+const Visit = require('../api/models/Visit');
+const Notification = require('../api/models/Notification');
+const User = require('../api/models/User');
+
+/** Domain paths that must remain documented in docs/openapi.yaml */
+const OPENAPI_DOMAIN_PATHS = [
+  '/api/companies:',
+  '/api/companies/{id}:',
+  '/api/companies/{id}/members:',
+  '/api/companies/{id}/members/{membershipId}:',
+  '/api/maids:',
+  '/api/maids/{id}:',
+  '/api/maids/{id}/rates:',
+  '/api/maids/{id}/rates/{rateId}:',
+  '/api/clients:',
+  '/api/clients/{id}:',
+  '/api/localities:',
+  '/api/localities/{id}:',
+  '/api/visits:',
+  '/api/visits/{id}:',
+  '/api/visits/{id}/check-in:',
+  '/api/visits/{id}/check-out:',
+  '/api/visits/{id}/cancel:',
+  '/api/notifications:',
+  '/api/notifications/unread-count:',
+  '/api/notifications/read-all:',
+  '/api/notifications/{id}/read:',
+  '/api/reports/hours:',
+];
+
+const OPENAPI_DOMAIN_SCHEMAS = [
+  'CompanyRole:',
+  'CompanyStatus:',
+  'VisitStatus:',
+  'Company:',
+  'Membership:',
+  'MembershipSummary:',
+  'CompanySummary:',
+  'MeResponse:',
+  'MaidProfile:',
+  'ClientProfile:',
+  'Locality:',
+  'RatePeriod:',
+  'Visit:',
+  'Notification:',
+  'HoursReportResponse:',
+];
+
+async function login(app, username, password) {
+  const res = await request(app).post('/api/auth/login').send({ username, password });
+  expect(res.status).toBe(200);
+  return res.body.token;
+}
+
+async function seedCompanyUser({
+  username,
+  email,
+  password = 'Password123!',
+  role,
+  company,
+  displayName,
+}) {
+  const hashed = await bcrypt.hash(password, 10);
+  const user = await User.create({
+    username,
+    email,
+    password: hashed,
+    isVerified: true,
+    displayName: displayName || username,
+  });
+  const membership = await Membership.create({
+    userId: user._id,
+    companyId: company._id,
+    role,
+  });
+  return { user, membership, password };
+}
+
+async function seedMatrixFixture() {
+  const company = await Company.create({
+    name: 'Matrix Co',
+    status: 'ACTIVE',
+    timezone: 'UTC',
+  });
+  const otherCompany = await Company.create({
+    name: 'Other Matrix Co',
+    status: 'ACTIVE',
+    timezone: 'UTC',
+  });
+
+  const owner = await seedCompanyUser({
+    username: 'mx_owner',
+    email: 'mx_owner@example.com',
+    role: 'OWNER',
+    company,
+  });
+  const staff = await seedCompanyUser({
+    username: 'mx_staff',
+    email: 'mx_staff@example.com',
+    role: 'STAFF',
+    company,
+  });
+  const maidUser = await seedCompanyUser({
+    username: 'mx_maid',
+    email: 'mx_maid@example.com',
+    role: 'MAID',
+    company,
+    displayName: 'Matrix Maid',
+  });
+  const clientUser = await seedCompanyUser({
+    username: 'mx_client',
+    email: 'mx_client@example.com',
+    role: 'CLIENT',
+    company,
+    displayName: 'Matrix Client',
+  });
+  const otherStaff = await seedCompanyUser({
+    username: 'mx_other_staff',
+    email: 'mx_other_staff@example.com',
+    role: 'STAFF',
+    company: otherCompany,
+  });
+  const otherClient = await seedCompanyUser({
+    username: 'mx_other_client',
+    email: 'mx_other_client@example.com',
+    role: 'CLIENT',
+    company,
+  });
+
+  const maid = await MaidProfile.create({
+    companyId: company._id,
+    userId: maidUser.user._id,
+    displayName: 'Matrix Maid',
+    active: true,
+  });
+  const client = await ClientProfile.create({
+    companyId: company._id,
+    userId: clientUser.user._id,
+    displayName: 'Matrix Client',
+    active: true,
+  });
+  const otherClientProfile = await ClientProfile.create({
+    companyId: company._id,
+    userId: otherClient.user._id,
+    displayName: 'Other Client',
+    active: true,
+  });
+  const locality = await Locality.create({
+    companyId: company._id,
+    clientId: client._id,
+    label: 'Main',
+    address: '1 Matrix St',
+  });
+  await Locality.create({
+    companyId: company._id,
+    clientId: otherClientProfile._id,
+    label: 'Other Site',
+    address: '9 Other St',
+  });
+  await RatePeriod.create({
+    companyId: company._id,
+    maidId: maid._id,
+    hourlyRate: 25,
+    currency: 'USD',
+    effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+    effectiveTo: null,
+  });
+
+  const foreignMaid = await MaidProfile.create({
+    companyId: otherCompany._id,
+    displayName: 'Foreign Maid',
+    active: true,
+  });
+  const foreignClient = await ClientProfile.create({
+    companyId: otherCompany._id,
+    displayName: 'Foreign Client',
+    active: true,
+  });
+  const foreignLocality = await Locality.create({
+    companyId: otherCompany._id,
+    clientId: foreignClient._id,
+    label: 'Foreign Site',
+    address: '2 Elsewhere',
+  });
+
+  const visit = await Visit.create({
+    companyId: company._id,
+    maidId: maid._id,
+    clientId: client._id,
+    localityId: locality._id,
+    scheduledStart: new Date('2026-08-20T10:00:00.000Z'),
+    scheduledEnd: new Date('2026-08-20T12:00:00.000Z'),
+    status: 'CONFIRMED',
+  });
+
+  const completedVisit = await Visit.create({
+    companyId: company._id,
+    maidId: maid._id,
+    clientId: client._id,
+    localityId: locality._id,
+    scheduledStart: new Date('2026-08-05T10:00:00.000Z'),
+    scheduledEnd: new Date('2026-08-05T11:00:00.000Z'),
+    actualStart: new Date('2026-08-05T10:00:00.000Z'),
+    actualEnd: new Date('2026-08-05T11:00:00.000Z'),
+    status: 'COMPLETED',
+  });
+
+  return {
+    company,
+    otherCompany,
+    owner,
+    staff,
+    maidUser,
+    clientUser,
+    otherStaff,
+    otherClient,
+    maid,
+    client,
+    locality,
+    foreignMaid,
+    foreignClient,
+    foreignLocality,
+    visit,
+    completedVisit,
+  };
+}
+
+describe('OpenAPI domain sync', () => {
+  let openapi;
+
+  beforeAll(() => {
+    openapi = fs.readFileSync(path.join(__dirname, '..', 'docs', 'openapi.yaml'), 'utf8');
+  });
+
+  it('documents all maid SaaS domain paths', () => {
+    for (const route of OPENAPI_DOMAIN_PATHS) {
+      expect(openapi).toContain(route);
+    }
+  });
+
+  it('documents domain component schemas used by the contract', () => {
+    for (const schema of OPENAPI_DOMAIN_SCHEMAS) {
+      expect(openapi).toContain(schema);
+    }
+  });
+
+  it('documents MeResponse membership/company enrichment', () => {
+    expect(openapi).toContain('MeResponse:');
+    expect(openapi).toContain("$ref: '#/components/schemas/MeResponse'");
+    expect(openapi).toMatch(/NO_COMPANY/);
+  });
+});
+
+describe('Company role allow/deny + tenant isolation matrix', () => {
+  let app;
+
+  beforeAll(async () => {
+    await connectTestDatabase();
+    app = createTestApp();
+  }, 120000);
+
+  afterAll(async () => {
+    await disconnectTestDatabase();
+  });
+
+  beforeEach(async () => {
+    await clearDatabase();
+  });
+
+  it('enforces staff-only master-data and report roles', async () => {
+    const fx = await seedMatrixFixture();
+    const tokens = {
+      OWNER: await login(app, fx.owner.user.username, fx.owner.password),
+      STAFF: await login(app, fx.staff.user.username, fx.staff.password),
+      MAID: await login(app, fx.maidUser.user.username, fx.maidUser.password),
+      CLIENT: await login(app, fx.clientUser.user.username, fx.clientUser.password),
+    };
+
+    const staffOnlyGets = [
+      ['GET', '/api/maids'],
+      ['GET', '/api/clients'],
+      [
+        'GET',
+        '/api/reports/hours?from=2026-08-01T00:00:00.000Z&to=2026-08-31T23:59:59.999Z',
+      ],
+    ];
+
+    for (const role of ['OWNER', 'STAFF']) {
+      for (const [method, url] of staffOnlyGets) {
+        const res = await request(app)
+          [method.toLowerCase()](url)
+          .set('Authorization', `Bearer ${tokens[role]}`);
+        expect(res.status).toBe(200);
+      }
+    }
+
+    for (const role of ['MAID', 'CLIENT']) {
+      for (const [method, url] of staffOnlyGets) {
+        const res = await request(app)
+          [method.toLowerCase()](url)
+          .set('Authorization', `Bearer ${tokens[role]}`);
+        expect(res.status).toBe(403);
+      }
+    }
+  });
+
+  it('allows CLIENT locality list (own only) and denies CLIENT locality write', async () => {
+    const fx = await seedMatrixFixture();
+    const clientToken = await login(app, fx.clientUser.user.username, fx.clientUser.password);
+
+    const list = await request(app)
+      .get('/api/localities')
+      .set('Authorization', `Bearer ${clientToken}`);
+    expect(list.status).toBe(200);
+    expect(list.body.items).toHaveLength(1);
+    expect(list.body.items[0].label).toBe('Main');
+
+    const create = await request(app)
+      .post('/api/localities')
+      .set('Authorization', `Bearer ${clientToken}`)
+      .send({ clientId: fx.client._id, label: 'Hack' });
+    expect(create.status).toBe(403);
+
+    const patch = await request(app)
+      .patch(`/api/localities/${fx.locality._id}`)
+      .set('Authorization', `Bearer ${clientToken}`)
+      .send({ label: 'Renamed' });
+    expect(patch.status).toBe(403);
+  });
+
+  it('scopes visits by role and isolates tenants', async () => {
+    const fx = await seedMatrixFixture();
+    const staffToken = await login(app, fx.staff.user.username, fx.staff.password);
+    const maidToken = await login(app, fx.maidUser.user.username, fx.maidUser.password);
+    const clientToken = await login(app, fx.clientUser.user.username, fx.clientUser.password);
+    const otherClientToken = await login(
+      app,
+      fx.otherClient.user.username,
+      fx.otherClient.password
+    );
+    const otherStaffToken = await login(app, fx.otherStaff.user.username, fx.otherStaff.password);
+
+    const staffList = await request(app)
+      .get('/api/visits')
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(staffList.status).toBe(200);
+    expect(staffList.body.items.length).toBeGreaterThanOrEqual(2);
+
+    const maidList = await request(app)
+      .get('/api/visits')
+      .set('Authorization', `Bearer ${maidToken}`);
+    expect(maidList.status).toBe(200);
+    expect(maidList.body.items.every((v) => String(v.maidId) === String(fx.maid._id))).toBe(true);
+
+    const clientList = await request(app)
+      .get('/api/visits')
+      .set('Authorization', `Bearer ${clientToken}`);
+    expect(clientList.status).toBe(200);
+    expect(clientList.body.items.every((v) => String(v.clientId) === String(fx.client._id))).toBe(
+      true
+    );
+    expect(clientList.body.items.length).toBeGreaterThanOrEqual(1);
+
+    const otherClientList = await request(app)
+      .get('/api/visits')
+      .set('Authorization', `Bearer ${otherClientToken}`);
+    expect(otherClientList.status).toBe(200);
+    expect(otherClientList.body.items).toHaveLength(0);
+
+    const outsiderList = await request(app)
+      .get('/api/visits')
+      .set('Authorization', `Bearer ${otherStaffToken}`);
+    expect(outsiderList.status).toBe(200);
+    expect(outsiderList.body.items).toHaveLength(0);
+
+    const outsiderGet = await request(app)
+      .get(`/api/visits/${fx.visit._id}`)
+      .set('Authorization', `Bearer ${otherStaffToken}`);
+    expect(outsiderGet.status).toBe(404);
+  });
+
+  it('denies CLIENT create/check-in and rejects cross-tenant visit refs', async () => {
+    const fx = await seedMatrixFixture();
+    const clientToken = await login(app, fx.clientUser.user.username, fx.clientUser.password);
+    const staffToken = await login(app, fx.staff.user.username, fx.staff.password);
+
+    const clientCreate = await request(app)
+      .post('/api/visits')
+      .set('Authorization', `Bearer ${clientToken}`)
+      .send({
+        maidId: fx.maid._id,
+        clientId: fx.client._id,
+        localityId: fx.locality._id,
+        scheduledStart: '2026-08-21T10:00:00.000Z',
+        scheduledEnd: '2026-08-21T12:00:00.000Z',
+      });
+    expect(clientCreate.status).toBe(403);
+
+    const clientCheckIn = await request(app)
+      .post(`/api/visits/${fx.visit._id}/check-in`)
+      .set('Authorization', `Bearer ${clientToken}`)
+      .send({});
+    expect(clientCheckIn.status).toBe(403);
+
+    const crossTenant = await request(app)
+      .post('/api/visits')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({
+        maidId: fx.foreignMaid._id,
+        clientId: fx.foreignClient._id,
+        localityId: fx.foreignLocality._id,
+        scheduledStart: '2026-08-22T10:00:00.000Z',
+        scheduledEnd: '2026-08-22T12:00:00.000Z',
+      });
+    expect(crossTenant.status).toBe(400);
+  });
+
+  it('isolates company get/patch and hours report by tenant', async () => {
+    const fx = await seedMatrixFixture();
+    const staffToken = await login(app, fx.staff.user.username, fx.staff.password);
+    const otherStaffToken = await login(app, fx.otherStaff.user.username, fx.otherStaff.password);
+
+    const forbiddenGet = await request(app)
+      .get(`/api/companies/${fx.company._id}`)
+      .set('Authorization', `Bearer ${otherStaffToken}`);
+    expect(forbiddenGet.status).toBe(403);
+
+    const forbiddenPatch = await request(app)
+      .patch(`/api/companies/${fx.company._id}`)
+      .set('Authorization', `Bearer ${otherStaffToken}`)
+      .send({ name: 'Hijacked' });
+    expect(forbiddenPatch.status).toBe(403);
+
+    const ownReport = await request(app)
+      .get('/api/reports/hours')
+      .query({
+        from: '2026-08-01T00:00:00.000Z',
+        to: '2026-08-31T23:59:59.999Z',
+      })
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(ownReport.status).toBe(200);
+    expect(ownReport.body.totals.visitCount).toBe(1);
+    expect(ownReport.body.totals.hours).toBe(1);
+    expect(ownReport.body.totals.cost).toBe(25);
+
+    const otherReport = await request(app)
+      .get('/api/reports/hours')
+      .query({
+        from: '2026-08-01T00:00:00.000Z',
+        to: '2026-08-31T23:59:59.999Z',
+      })
+      .set('Authorization', `Bearer ${otherStaffToken}`);
+    expect(otherReport.status).toBe(200);
+    expect(otherReport.body.totals.visitCount).toBe(0);
+    expect(otherReport.body.totals.hours).toBe(0);
+  });
+
+  it('scopes notifications to the recipient and denies marking others read', async () => {
+    const fx = await seedMatrixFixture();
+    const staffToken = await login(app, fx.staff.user.username, fx.staff.password);
+    const maidToken = await login(app, fx.maidUser.user.username, fx.maidUser.password);
+    const clientToken = await login(app, fx.clientUser.user.username, fx.clientUser.password);
+
+    await request(app)
+      .post('/api/visits')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({
+        maidId: fx.maid._id,
+        clientId: fx.client._id,
+        localityId: fx.locality._id,
+        scheduledStart: '2026-08-23T10:00:00.000Z',
+        scheduledEnd: '2026-08-23T12:00:00.000Z',
+      });
+
+    const maidNotes = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${maidToken}`);
+    expect(maidNotes.status).toBe(200);
+    expect(maidNotes.body.items.length).toBeGreaterThanOrEqual(1);
+    const maidNoteId = maidNotes.body.items[0]._id;
+
+    const clientNotes = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${clientToken}`);
+    expect(clientNotes.status).toBe(200);
+    expect(clientNotes.body.items.length).toBeGreaterThanOrEqual(1);
+
+    const steal = await request(app)
+      .patch(`/api/notifications/${maidNoteId}/read`)
+      .set('Authorization', `Bearer ${clientToken}`);
+    expect(steal.status).toBe(404);
+
+    const { user, password } = await seedUnprivilegedUser({
+      username: 'mx_nobody',
+      email: 'mx_nobody@example.com',
+    });
+    const noCompanyToken = await login(app, user.username, password);
+    const noCompany = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${noCompanyToken}`);
+    expect(noCompany.status).toBe(403);
+    expect(noCompany.body.code).toBe('NO_COMPANY');
+  });
+
+  it('denies MAID from creating companies and listing staff master data', async () => {
+    const fx = await seedMatrixFixture();
+    const maidToken = await login(app, fx.maidUser.user.username, fx.maidUser.password);
+
+    const createCompany = await request(app)
+      .post('/api/companies')
+      .set('Authorization', `Bearer ${maidToken}`)
+      .send({ name: 'Should Fail' });
+    expect(createCompany.status).toBe(403);
+
+    const maids = await request(app)
+      .get('/api/maids')
+      .set('Authorization', `Bearer ${maidToken}`);
+    expect(maids.status).toBe(403);
+
+    const members = await request(app)
+      .get(`/api/companies/${fx.company._id}/members`)
+      .set('Authorization', `Bearer ${maidToken}`);
+    expect(members.status).toBe(403);
+  });
+});

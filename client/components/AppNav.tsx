@@ -14,7 +14,11 @@ type NavItem = {
   label: string;
   indent?: boolean;
   /** Return true when the link should be shown. */
-  visible: (can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => boolean;
+  visible: (
+    can: ReturnType<typeof useAccess>['can'],
+    isAdmin: boolean,
+    isCompanyStaff: boolean
+  ) => boolean;
 };
 
 type NavIconName =
@@ -29,7 +33,11 @@ type NavIconName =
   | 'reports'
   | 'profile'
   | 'switchAccount'
-  | 'logout';
+  | 'logout'
+  | 'company'
+  | 'maids'
+  | 'clients'
+  | 'localities';
 
 const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/': 'home',
@@ -41,6 +49,10 @@ const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/admin/sessions': 'sessions',
   '/admin/logs': 'logs',
   '/admin/reports': 'reports',
+  '/admin/company': 'company',
+  '/maids': 'maids',
+  '/clients': 'clients',
+  '/localities': 'localities',
   '/account': 'profile',
   '/login': 'switchAccount',
 };
@@ -125,6 +137,38 @@ function NavIcon({ name, className = 'h-5 w-5' }: { name: NavIconName; className
           <path {...stroke} d="M16 17v-4" />
         </svg>
       );
+    case 'company':
+      return (
+        <svg {...common}>
+          <path {...stroke} d="M3 21h18" />
+          <path {...stroke} d="M5 21V7l7-4 7 4v14" />
+          <path {...stroke} d="M9 21v-6h6v6" />
+        </svg>
+      );
+    case 'maids':
+      return (
+        <svg {...common}>
+          <path {...stroke} d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" {...stroke} />
+          <path {...stroke} d="M19 8v6M16 11h6" />
+        </svg>
+      );
+    case 'clients':
+      return (
+        <svg {...common}>
+          <path {...stroke} d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" {...stroke} />
+          <path {...stroke} d="M23 21v-2a4 4 0 0 0-3-3.87" />
+          <path {...stroke} d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    case 'localities':
+      return (
+        <svg {...common}>
+          <path {...stroke} d="M12 21s7-4.5 7-11a7 7 0 1 0-14 0c0 6.5 7 11 7 11z" />
+          <circle cx="12" cy="10" r="2.5" {...stroke} />
+        </svg>
+      );
     case 'profile':
       return (
         <svg {...common}>
@@ -156,6 +200,26 @@ function NavIcon({ name, className = 'h-5 w-5' }: { name: NavIconName; className
 
 const links: NavItem[] = [
   { href: '/', label: 'Home', visible: () => true },
+  {
+    href: '/maids',
+    label: 'Maids',
+    visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
+  },
+  {
+    href: '/clients',
+    label: 'Clients',
+    visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
+  },
+  {
+    href: '/localities',
+    label: 'Localities',
+    visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
+  },
+  {
+    href: '/admin/company',
+    label: 'Company',
+    visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
+  },
   {
     href: '/surveys',
     label: 'Surveys',
@@ -348,7 +412,7 @@ export default function AppNav() {
   const router = useRouter();
   const pathname = usePathname();
   const { pushToast } = useToast();
-  const { can, isAdmin, user, clear } = useAccess();
+  const { can, isAdmin, user, clear, isCompanyStaff } = useAccess();
   const { preferences, setPreferences } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -356,8 +420,8 @@ export default function AppNav() {
   const navCollapsed = Boolean(preferences.navCollapsed);
 
   const visibleLinks = useMemo(
-    () => links.filter((link) => link.visible(can, isAdmin)),
-    [can, isAdmin]
+    () => links.filter((link) => link.visible(can, isAdmin, isCompanyStaff)),
+    [can, isAdmin, isCompanyStaff]
   );
 
   useEffect(() => {

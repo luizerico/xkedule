@@ -85,6 +85,7 @@ function clearLocalSessionHints() {
   localStorage.removeItem('sessionId');
   try {
     sessionStorage.removeItem('rbac_access_cache_v1');
+    sessionStorage.removeItem('rbac_access_cache_v2');
   } catch {
     // ignore
   }
@@ -133,6 +134,10 @@ export async function apiPost<T>(endpoint: string, bodyData: object = {}): Promi
 
 export async function apiPut<T>(endpoint: string, bodyData: object): Promise<T> {
   return request<T>('PUT', endpoint, bodyData);
+}
+
+export async function apiPatch<T>(endpoint: string, bodyData: object): Promise<T> {
+  return request<T>('PATCH', endpoint, bodyData);
 }
 
 export async function apiDelete<T>(endpoint: string, bodyData?: object): Promise<T> {

@@ -5,6 +5,8 @@ const userSchema = new Schema(
   {
     username: { type: String, required: true, unique: true },
     email: { type: String, required: true, unique: true },
+    /** Optional human-facing name (maids/clients/staff). */
+    displayName: { type: String, default: '', trim: true, maxlength: 200 },
     /** bcrypt hash; optional for Google-only accounts */
     password: {
       type: String,

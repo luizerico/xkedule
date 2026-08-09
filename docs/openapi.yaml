@@ -27,6 +27,10 @@ tags:
   - name: Assets
   - name: Surveys
   - name: Logs
+  - name: Companies
+  - name: Maids
+  - name: Clients
+  - name: Localities
 
 components:
   securitySchemes:
@@ -695,13 +699,15 @@ paths:
   /api/auth/me:
     get:
       tags: [Auth]
-      summary: Current user, session, and effective permissions
+      summary: Current user, session, effective permissions, and company membership
       operationId: getCurrentUser
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: Authenticated profile
+          description: |
+            Authenticated profile. Includes `membership` and `company` when the user
+            belongs to a tenant (v1: at most one membership per user).
         '401':
           description: Session missing, expired, or revoked
           content:
@@ -1979,3 +1985,533 @@ paths:
           description: Not authenticated
         '403':
           description: Forbidden
+
+  /api/companies:
+    get:
+      tags: [Companies]
+      summary: List companies
+      description: Platform admins see all companies; members see only their own.
+      operationId: listCompanies
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Paginated companies
+        '401':
+          description: Not authenticated
+    post:
+      tags: [Companies]
+      summary: Create company (platform admin)
+      operationId: createCompany
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                timezone:
+                  type: string
+                  default: UTC
+                status:
+                  type: string
+                  enum: [ACTIVE, SUSPENDED]
+                ownerUserId:
+                  type: string
+                  description: Optional user to assign as OWNER
+      responses:
+        '201':
+          description: Company created
+        '403':
+          description: Admin required
+
+  /api/companies/{id}:
+    get:
+      tags: [Companies]
+      summary: Get company
+      operationId: getCompany
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Company
+        '403':
+          description: Forbidden
+        '404':
+          description: Not found
+    patch:
+      tags: [Companies]
+      summary: Update company
+      operationId: updateCompany
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                timezone:
+                  type: string
+                status:
+                  type: string
+                  enum: [ACTIVE, SUSPENDED]
+      responses:
+        '200':
+          description: Updated
+        '403':
+          description: Forbidden
+
+  /api/companies/{id}/members:
+    get:
+      tags: [Companies]
+      summary: List company members
+      operationId: listCompanyMembers
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Membership list
+        '403':
+          description: Forbidden
+    post:
+      tags: [Companies]
+      summary: Add company member by userId or email
+      operationId: addCompanyMember
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  type: string
+                  enum: [OWNER, STAFF, MAID, CLIENT]
+                userId:
+                  type: string
+                email:
+                  type: string
+                  format: email
+      responses:
+        '201':
+          description: Member added
+        '409':
+          description: User already has a membership
+
+  /api/companies/{id}/members/{membershipId}:
+    delete:
+      tags: [Companies]
+      summary: Remove company member (OWNER or platform admin)
+      operationId: removeCompanyMember
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: membershipId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Removed
+        '403':
+          description: Forbidden
+
+  /api/maids:
+    get:
+      tags: [Maids]
+      summary: List maids (OWNER/STAFF)
+      operationId: listMaids
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Paginated maids
+        '403':
+          description: Requires company staff role
+    post:
+      tags: [Maids]
+      summary: Create maid profile
+      operationId: createMaid
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName]
+              properties:
+                displayName:
+                  type: string
+                userId:
+                  type: string
+                  nullable: true
+                active:
+                  type: boolean
+      responses:
+        '201':
+          description: Created
+
+  /api/maids/{id}:
+    get:
+      tags: [Maids]
+      summary: Get maid
+      operationId: getMaid
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Maid
+        '404':
+          description: Not found in this company
+    patch:
+      tags: [Maids]
+      summary: Update maid
+      operationId: updateMaid
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated
+    delete:
+      tags: [Maids]
+      summary: Delete maid and rates
+      operationId: deleteMaid
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+
+  /api/maids/{id}/rates:
+    get:
+      tags: [Maids]
+      summary: List maid rate periods
+      operationId: listMaidRates
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated rates
+    post:
+      tags: [Maids]
+      summary: Create rate period
+      operationId: createMaidRate
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hourlyRate, effectiveFrom]
+              properties:
+                hourlyRate:
+                  type: number
+                  minimum: 0
+                currency:
+                  type: string
+                  default: USD
+                effectiveFrom:
+                  type: string
+                  format: date-time
+                effectiveTo:
+                  type: string
+                  format: date-time
+                  nullable: true
+      responses:
+        '201':
+          description: Created
+
+  /api/maids/{id}/rates/{rateId}:
+    patch:
+      tags: [Maids]
+      summary: Update rate period
+      operationId: updateMaidRate
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: rateId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated
+    delete:
+      tags: [Maids]
+      summary: Delete rate period
+      operationId: deleteMaidRate
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: rateId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+
+  /api/clients:
+    get:
+      tags: [Clients]
+      summary: List clients (OWNER/STAFF)
+      operationId: listClients
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Paginated clients
+        '403':
+          description: Requires company staff role
+    post:
+      tags: [Clients]
+      summary: Create client profile
+      operationId: createClient
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName]
+              properties:
+                displayName:
+                  type: string
+                userId:
+                  type: string
+                  nullable: true
+                active:
+                  type: boolean
+      responses:
+        '201':
+          description: Created
+
+  /api/clients/{id}:
+    get:
+      tags: [Clients]
+      summary: Get client
+      operationId: getClient
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Client
+        '404':
+          description: Not found in this company
+    patch:
+      tags: [Clients]
+      summary: Update client
+      operationId: updateClient
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated
+    delete:
+      tags: [Clients]
+      summary: Delete client and localities
+      operationId: deleteClient
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+
+  /api/localities:
+    get:
+      tags: [Localities]
+      summary: List localities (OWNER/STAFF)
+      operationId: listLocalities
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: clientId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated localities
+        '403':
+          description: Requires company staff role
+    post:
+      tags: [Localities]
+      summary: Create locality
+      operationId: createLocality
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientId, label]
+              properties:
+                clientId:
+                  type: string
+                label:
+                  type: string
+                address:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        '201':
+          description: Created
+
+  /api/localities/{id}:
+    get:
+      tags: [Localities]
+      summary: Get locality
+      operationId: getLocality
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Locality
+        '404':
+          description: Not found in this company
+    patch:
+      tags: [Localities]
+      summary: Update locality
+      operationId: updateLocality
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated
+    delete:
+      tags: [Localities]
+      summary: Delete locality
+      operationId: deleteLocality
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted

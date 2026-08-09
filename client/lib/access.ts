@@ -16,11 +16,27 @@ export interface AccessUser {
   id: string;
   username: string;
   email: string;
+  displayName?: string;
   roleId?: string | null;
   isVerified?: boolean;
   lastLoginAt?: string | null;
   googleId?: string | null;
   groups?: Array<{ _id: string; name: string }>;
+}
+
+export type CompanyRole = 'OWNER' | 'STAFF' | 'MAID' | 'CLIENT';
+
+export interface AccessMembership {
+  id: string;
+  role: CompanyRole;
+  companyId: string;
+}
+
+export interface AccessCompany {
+  id: string;
+  name: string;
+  status: string;
+  timezone?: string;
 }
 
 export interface AccessSnapshot {
@@ -29,6 +45,8 @@ export interface AccessSnapshot {
   isAdmin: boolean;
   fetchedAt: number;
   sessionId: string | null;
+  membership?: AccessMembership | null;
+  company?: AccessCompany | null;
 }
 
 export interface CanOptions {
@@ -40,6 +58,23 @@ export interface CanOptions {
 }
 
 const IDENTITY_TYPES = new Set(['USER', 'GROUP', 'LOG']);
+const STAFF_ROLES = new Set(['OWNER', 'STAFF']);
+
+/** True when the user has OWNER or STAFF company membership. */
+export function isCompanyStaff(snapshot: AccessSnapshot | null | undefined): boolean {
+  const role = snapshot?.membership?.role;
+  return Boolean(role && STAFF_ROLES.has(role));
+}
+
+/** True when the user has the given company role (or any of the listed roles). */
+export function hasCompanyRole(
+  snapshot: AccessSnapshot | null | undefined,
+  ...roles: CompanyRole[]
+): boolean {
+  const role = snapshot?.membership?.role;
+  if (!role) return false;
+  return roles.includes(role);
+}
 
 function isClassWide(grant: AccessGrant): boolean {
   return !grant.resourceId && (grant.target === '*' || grant.target === '' || !grant.target);

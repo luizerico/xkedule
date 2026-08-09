@@ -19,7 +19,8 @@ type NavItem = {
     can: ReturnType<typeof useAccess>['can'],
     isAdmin: boolean,
     isCompanyStaff: boolean,
-    hasCompany: boolean
+    hasCompany: boolean,
+    companyRole: string | null
   ) => boolean;
 };
 
@@ -41,7 +42,8 @@ type NavIconName =
   | 'clients'
   | 'localities'
   | 'visits'
-  | 'notifications';
+  | 'notifications'
+  | 'hours';
 
 const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/': 'home',
@@ -58,6 +60,10 @@ const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/clients': 'clients',
   '/localities': 'localities',
   '/visits': 'visits',
+  '/my/schedule': 'visits',
+  '/my/visits': 'visits',
+  '/my/localities': 'localities',
+  '/reports/hours': 'hours',
   '/notifications': 'notifications',
   '/account': 'profile',
   '/login': 'switchAccount',
@@ -134,6 +140,7 @@ function NavIcon({ name, className = 'h-5 w-5' }: { name: NavIconName; className
         </svg>
       );
     case 'reports':
+    case 'hours':
       return (
         <svg {...common}>
           <path {...stroke} d="M4 19V5" />
@@ -223,7 +230,22 @@ const links: NavItem[] = [
   {
     href: '/visits',
     label: 'Visits',
-    visible: (_c, _a, _s, hasCompany) => hasCompany,
+    visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
+  },
+  {
+    href: '/my/schedule',
+    label: 'My schedule',
+    visible: (_c, _a, _s, _h, companyRole) => companyRole === 'MAID',
+  },
+  {
+    href: '/my/visits',
+    label: 'My visits',
+    visible: (_c, _a, _s, _h, companyRole) => companyRole === 'CLIENT',
+  },
+  {
+    href: '/my/localities',
+    label: 'My localities',
+    visible: (_c, _a, _s, _h, companyRole) => companyRole === 'CLIENT',
   },
   {
     href: '/maids',
@@ -238,6 +260,11 @@ const links: NavItem[] = [
   {
     href: '/localities',
     label: 'Localities',
+    visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
+  },
+  {
+    href: '/reports/hours',
+    label: 'Hours report',
     visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
   },
   {
@@ -452,8 +479,9 @@ export default function AppNav() {
   const hasCompany = Boolean(companyRole);
 
   const visibleLinks = useMemo(
-    () => links.filter((link) => link.visible(can, isAdmin, isCompanyStaff, hasCompany)),
-    [can, isAdmin, isCompanyStaff, hasCompany]
+    () =>
+      links.filter((link) => link.visible(can, isAdmin, isCompanyStaff, hasCompany, companyRole)),
+    [can, isAdmin, isCompanyStaff, hasCompany, companyRole]
   );
 
   useEffect(() => {

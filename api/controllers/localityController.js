@@ -9,6 +9,7 @@ const {
   escapeRegex,
 } = require('../utils/listQuery');
 const { assertSameCompany } = require('../middleware/companyContext');
+const { STAFF_ROLES } = require('../constants/companyRoles');
 
 const LOCALITY_SORT_FIELDS = new Set(['label', 'createdAt', 'updatedAt']);
 
@@ -24,6 +25,10 @@ function presentLocality(locality) {
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
+}
+
+function isStaffRole(role) {
+  return STAFF_ROLES.includes(String(role || '').toUpperCase());
 }
 
 async function findLocalityInCompany(localityId, companyId) {
@@ -42,6 +47,26 @@ async function assertClientInCompany(clientId, companyId) {
   return client;
 }
 
+async function resolveLinkedClientId(req) {
+  const role = String(req.companyRole || '').toUpperCase();
+  if (req.isPlatformAdmin || isStaffRole(role)) {
+    return null;
+  }
+  if (role !== 'CLIENT') {
+    return { empty: true };
+  }
+  const client = await ClientProfile.findOne({
+    companyId: req.companyId,
+    userId: req.user._id,
+  })
+    .select('_id')
+    .lean();
+  if (!client) {
+    return { empty: true };
+  }
+  return { clientId: client._id };
+}
+
 exports.listLocalities = async (req, res) => {
   try {
     const { page: rawPage, limit, sortField, sortOrder, orderLabel } = parseListQuery(
@@ -51,11 +76,17 @@ exports.listLocalities = async (req, res) => {
     );
 
     const filter = { companyId: req.companyId };
-    const qOr = textSearchOr(['label', 'address'], req.query.q);
-    if (qOr) filter.$or = qOr;
-    if (req.query.clientId) {
+    const scope = await resolveLinkedClientId(req);
+    if (scope?.empty) {
+      filter._id = { $in: [] };
+    } else if (scope?.clientId) {
+      filter.clientId = scope.clientId;
+    } else if (req.query.clientId) {
       filter.clientId = req.query.clientId;
     }
+
+    const qOr = textSearchOr(['label', 'address'], req.query.q);
+    if (qOr) filter.$or = qOr;
     if (req.query.label) {
       filter.label = { $regex: escapeRegex(String(req.query.label).trim()), $options: 'i' };
     }
@@ -92,6 +123,15 @@ exports.getLocality = async (req, res) => {
     if (!locality) {
       return sendError(res, 404, 'Locality not found.', ERROR_CODES.NOT_FOUND);
     }
+
+    const scope = await resolveLinkedClientId(req);
+    if (scope?.empty) {
+      return sendError(res, 404, 'Locality not found.', ERROR_CODES.NOT_FOUND);
+    }
+    if (scope?.clientId && String(locality.clientId) !== String(scope.clientId)) {
+      return sendError(res, 404, 'Locality not found.', ERROR_CODES.NOT_FOUND);
+    }
+
     res.status(200).json({ locality: presentLocality(locality) });
   } catch (error) {
     return sendServerError(res, error, 'Error fetching locality.');

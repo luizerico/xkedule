@@ -19,12 +19,28 @@ const {
 
 router.use(protect);
 router.use(requireCompany({ allowAdminOverride: true }));
-router.use(requireCompanyRole(...STAFF_ROLES));
 
-router.get('/', listLocalities);
-router.post('/', validate(createLocalityBody), createLocality);
-router.get('/:id', validate(paramObjectId('id', 'Locality id')), getLocality);
-router.patch('/:id', validate(updateLocalityBody), updateLocality);
-router.delete('/:id', validate(paramObjectId('id', 'Locality id')), deleteLocality);
+// Staff manage all; clients may list/view their own localities (scoped in controller).
+router.get('/', requireCompanyRole(...STAFF_ROLES, 'CLIENT'), listLocalities);
+router.get(
+  '/:id',
+  requireCompanyRole(...STAFF_ROLES, 'CLIENT'),
+  validate(paramObjectId('id', 'Locality id')),
+  getLocality
+);
+
+router.post('/', requireCompanyRole(...STAFF_ROLES), validate(createLocalityBody), createLocality);
+router.patch(
+  '/:id',
+  requireCompanyRole(...STAFF_ROLES),
+  validate(updateLocalityBody),
+  updateLocality
+);
+router.delete(
+  '/:id',
+  requireCompanyRole(...STAFF_ROLES),
+  validate(paramObjectId('id', 'Locality id')),
+  deleteLocality
+);
 
 module.exports = router;

@@ -33,6 +33,7 @@ tags:
   - name: Localities
   - name: Visits
   - name: Notifications
+  - name: CompanyReports
 
 components:
   securitySchemes:
@@ -2429,20 +2430,23 @@ paths:
   /api/localities:
     get:
       tags: [Localities]
-      summary: List localities (OWNER/STAFF)
+      summary: List localities (OWNER/STAFF all; CLIENT own)
+      description: |
+        OWNER/STAFF see all company localities. CLIENT sees only localities linked to their ClientProfile.
       operationId: listLocalities
       security:
         - bearerAuth: []
       parameters:
         - name: clientId
           in: query
+          description: Staff-only filter by client id
           schema:
             type: string
       responses:
         '200':
           description: Paginated localities
         '403':
-          description: Requires company staff role
+          description: Requires company staff or client role
     post:
       tags: [Localities]
       summary: Create locality
@@ -2796,3 +2800,99 @@ paths:
           description: Updated
         '404':
           description: Not found
+
+  /api/reports/hours:
+    get:
+      tags: [CompanyReports]
+      summary: Hours and cost report (OWNER/STAFF)
+      description: |
+        Aggregates COMPLETED visits in the date range. Hours use actualStart/actualEnd
+        (falling back to scheduled times). Cost = hours × maid RatePeriod in effect at visit start.
+      operationId: getHoursReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: groupBy
+          in: query
+          schema:
+            type: string
+            enum: [maid, client, maid,client]
+            default: maid
+        - name: maidId
+          in: query
+          schema:
+            type: string
+        - name: clientId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Aggregated hours and cost
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  groupBy:
+                    type: string
+                  currency:
+                    type: string
+                  totals:
+                    type: object
+                    properties:
+                      visitCount:
+                        type: integer
+                      hours:
+                        type: number
+                      cost:
+                        type: number
+                      missingRateCount:
+                        type: integer
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        maidId:
+                          type: string
+                          nullable: true
+                        maidName:
+                          type: string
+                          nullable: true
+                        clientId:
+                          type: string
+                          nullable: true
+                        clientName:
+                          type: string
+                          nullable: true
+                        visitCount:
+                          type: integer
+                        hours:
+                          type: number
+                        cost:
+                          type: number
+                        currency:
+                          type: string
+        '400':
+          description: Missing or invalid date range
+        '403':
+          description: Not OWNER/STAFF or no company membership

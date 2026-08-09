@@ -44,6 +44,8 @@ function createApp({ fallback } = {}) {
   app.use('/api/surveys', surveyRoutes);
   app.use('/api/permissions', require('./routes/permissionRoutes'));
   app.use('/api/logs', actionLogRoutes);
+  // Company hours report before the GraphQL reports proxy (same /api/reports prefix).
+  app.use('/api/reports/hours', require('./routes/hoursReportRoutes'));
   app.use('/api/reports', require('./routes/reportsProxyRoutes'));
   app.use('/api/companies', require('./routes/companyRoutes'));
   app.use('/api/maids', require('./routes/maidRoutes'));

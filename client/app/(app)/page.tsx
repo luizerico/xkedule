@@ -8,7 +8,7 @@ export default function HomePage() {
   const { isAdmin, isCompanyStaff, company, companyRole } = useAccess();
 
   const menuItems = [
-    ...(companyRole
+    ...(isCompanyStaff
       ? [
           {
             href: '/visits',
@@ -16,14 +16,10 @@ export default function HomePage() {
             description: 'Weekly schedule and visit status updates.',
           },
           {
-            href: '/notifications',
-            title: 'Notifications',
-            description: 'In-app alerts for visit lifecycle events.',
+            href: '/reports/hours',
+            title: 'Hours & cost',
+            description: 'Payroll hours and visit cost summaries by maid or client.',
           },
-        ]
-      : []),
-    ...(isCompanyStaff
-      ? [
           {
             href: '/maids',
             title: 'Maids',
@@ -43,6 +39,38 @@ export default function HomePage() {
             href: '/admin/company',
             title: 'Company',
             description: 'Tenant settings and membership roles.',
+          },
+        ]
+      : []),
+    ...(companyRole === 'MAID'
+      ? [
+          {
+            href: '/my/schedule',
+            title: 'My schedule',
+            description: 'See assigned visits and check in or out.',
+          },
+        ]
+      : []),
+    ...(companyRole === 'CLIENT'
+      ? [
+          {
+            href: '/my/visits',
+            title: 'My visits',
+            description: 'Track upcoming and completed visits.',
+          },
+          {
+            href: '/my/localities',
+            title: 'My localities',
+            description: 'Service sites linked to your account.',
+          },
+        ]
+      : []),
+    ...(companyRole
+      ? [
+          {
+            href: '/notifications',
+            title: 'Notifications',
+            description: 'In-app alerts for visit lifecycle events.',
           },
         ]
       : []),
@@ -71,7 +99,7 @@ export default function HomePage() {
         </h1>
         <p className="mt-3 max-w-2xl text-base text-[var(--muted)]">
           {company
-            ? `Signed in as ${companyRole || 'member'}. Schedule visits and review notifications from the menu.`
+            ? `Signed in as ${companyRole || 'member'}. Use the menu for your role-specific tools.`
             : 'Use the menu to administer identities and policies, or join a company to manage maid scheduling.'}
         </p>
       </header>

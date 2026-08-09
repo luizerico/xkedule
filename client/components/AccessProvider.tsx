@@ -13,10 +13,14 @@ import {
 import { apiGet, ApiError } from '@/lib/apiUtils';
 import {
   canAccess,
+  isCompanyStaff as checkCompanyStaff,
+  type AccessCompany,
   type AccessGrant,
+  type AccessMembership,
   type AccessSnapshot,
   type AccessUser,
   type CanOptions,
+  type CompanyRole,
 } from '@/lib/access';
 import { clearAccessCache, readAccessCache, writeAccessCache } from '@/lib/accessCache';
 
@@ -25,6 +29,8 @@ interface MeResponse {
   permissions: AccessGrant[];
   isAdmin?: boolean;
   session?: { sessionId?: string } | null;
+  membership?: AccessMembership | null;
+  company?: AccessCompany | null;
 }
 
 interface AccessContextValue {
@@ -33,6 +39,10 @@ interface AccessContextValue {
   snapshot: AccessSnapshot | null;
   user: AccessUser | null;
   isAdmin: boolean;
+  membership: AccessMembership | null;
+  company: AccessCompany | null;
+  companyRole: CompanyRole | null;
+  isCompanyStaff: boolean;
   can: (permission: string, options?: CanOptions) => boolean;
   /** Force refresh from API and update cache. */
   refresh: () => Promise<AccessSnapshot | null>;
@@ -53,6 +63,8 @@ function toSnapshot(data: MeResponse): AccessSnapshot {
     sessionId:
       data.session?.sessionId ||
       (typeof window !== 'undefined' ? localStorage.getItem('sessionId') : null),
+    membership: data.membership || null,
+    company: data.company || null,
   };
 }
 
@@ -157,6 +169,10 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       snapshot,
       user: snapshot?.user || null,
       isAdmin: Boolean(snapshot?.isAdmin),
+      membership: snapshot?.membership || null,
+      company: snapshot?.company || null,
+      companyRole: snapshot?.membership?.role || null,
+      isCompanyStaff: checkCompanyStaff(snapshot),
       can: (permission, options) => canAccess(snapshot, permission, options),
       refresh,
       clear,

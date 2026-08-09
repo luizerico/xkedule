@@ -8,8 +8,10 @@ const {
   oneOf,
   booleanFlag,
   ValidationError,
+  isBlank,
 } = require('./index');
 const { PERMISSION_RESOURCE_TYPES } = require('../constants/rbac');
+const { COMPANY_ROLES, COMPANY_STATUSES } = require('../constants/companyRoles');
 
 const PERMISSION_SCOPES = ['READ', 'WRITE', 'CREATE', 'DELETE', 'ADMIN'];
 const ASSET_KINDS = ['DOCUMENT', 'DASHBOARD', 'DATASET'];
@@ -174,6 +176,254 @@ function paramObjectId(paramName = 'id', label) {
   return (req) => ({ [paramName]: objectId(req.params[paramName], label || paramName) });
 }
 
+function optionalString(value, label, { maxLength = 500, defaultValue = '' } = {}) {
+  if (value === undefined || value === null) return defaultValue;
+  const str = String(value).trim();
+  if (str.length > maxLength) {
+    throw new ValidationError(`${label} must be at most ${maxLength} characters.`);
+  }
+  return str;
+}
+
+function optionalObjectId(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  return objectId(value, label);
+}
+
+function parseDate(value, label, { required = true } = {}) {
+  if (isBlank(value)) {
+    if (required) throw new ValidationError(`${label} is required.`);
+    return null;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new ValidationError(`${label} must be a valid date.`);
+  }
+  return date;
+}
+
+/** Companies: POST /api/companies */
+function createCompanyBody(req) {
+  requireFields(req.body, ['name'], { message: 'Company name is required.' });
+  const body = {
+    name: nonEmptyString(req.body.name, 'Company name', { maxLength: 200 }),
+    timezone: optionalString(req.body.timezone, 'Timezone', { maxLength: 64, defaultValue: 'UTC' }) || 'UTC',
+  };
+  if (!isBlank(req.body.ownerUserId)) {
+    body.ownerUserId = objectId(req.body.ownerUserId, 'Owner user id');
+  }
+  if (!isBlank(req.body.status)) {
+    body.status = oneOf(req.body.status, COMPANY_STATUSES, 'status', {
+      normalize: (v) => String(v || '').toUpperCase(),
+    });
+  }
+  return body;
+}
+
+/** Companies: PATCH /api/companies/:id */
+function updateCompanyBody(req) {
+  const updates = {};
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'name')) {
+    updates.name = nonEmptyString(req.body.name, 'Company name', { maxLength: 200 });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'timezone')) {
+    updates.timezone =
+      optionalString(req.body.timezone, 'Timezone', { maxLength: 64, defaultValue: 'UTC' }) || 'UTC';
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status')) {
+    updates.status = oneOf(req.body.status, COMPANY_STATUSES, 'status', {
+      normalize: (v) => String(v || '').toUpperCase(),
+    });
+  }
+  if (Object.keys(updates).length === 0) {
+    throw new ValidationError('No valid fields to update.');
+  }
+  return { id: objectId(req.params.id, 'Company id'), ...updates };
+}
+
+/** Companies: POST /api/companies/:id/members */
+function addCompanyMemberBody(req) {
+  const role = oneOf(req.body?.role, COMPANY_ROLES, 'role', {
+    normalize: (v) => String(v || '').toUpperCase(),
+  });
+
+  let userId = null;
+  if (!isBlank(req.body?.userId)) {
+    userId = objectId(req.body.userId, 'User id');
+  }
+
+  let email = null;
+  if (!isBlank(req.body?.email)) {
+    email = emailString(req.body.email);
+  }
+
+  if (!userId && !email) {
+    throw new ValidationError('Provide userId or email to link a member.');
+  }
+
+  return {
+    companyId: objectId(req.params.id, 'Company id'),
+    role,
+    userId,
+    email,
+  };
+}
+
+/** Maids: POST /api/maids */
+function createMaidBody(req) {
+  requireFields(req.body, ['displayName'], { message: 'displayName is required.' });
+  return {
+    displayName: nonEmptyString(req.body.displayName, 'Display name', { maxLength: 200 }),
+    userId: optionalObjectId(req.body.userId, 'User id'),
+    active: booleanFlag(req.body.active, { defaultValue: true }),
+  };
+}
+
+/** Maids: PATCH /api/maids/:id */
+function updateMaidBody(req) {
+  const updates = { id: objectId(req.params.id, 'Maid id') };
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'displayName')) {
+    updates.displayName = nonEmptyString(req.body.displayName, 'Display name', { maxLength: 200 });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'active')) {
+    updates.active = booleanFlag(req.body.active);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'userId')) {
+    updates.userId = optionalObjectId(req.body.userId, 'User id');
+  }
+  if (!('displayName' in updates) && !('active' in updates) && !('userId' in updates)) {
+    throw new ValidationError('No valid fields to update.');
+  }
+  return updates;
+}
+
+/** Clients: POST /api/clients */
+function createClientBody(req) {
+  requireFields(req.body, ['displayName'], { message: 'displayName is required.' });
+  return {
+    displayName: nonEmptyString(req.body.displayName, 'Display name', { maxLength: 200 }),
+    userId: optionalObjectId(req.body.userId, 'User id'),
+    active: booleanFlag(req.body.active, { defaultValue: true }),
+  };
+}
+
+/** Clients: PATCH /api/clients/:id */
+function updateClientBody(req) {
+  const updates = { id: objectId(req.params.id, 'Client id') };
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'displayName')) {
+    updates.displayName = nonEmptyString(req.body.displayName, 'Display name', { maxLength: 200 });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'active')) {
+    updates.active = booleanFlag(req.body.active);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'userId')) {
+    updates.userId = optionalObjectId(req.body.userId, 'User id');
+  }
+  if (!('displayName' in updates) && !('active' in updates) && !('userId' in updates)) {
+    throw new ValidationError('No valid fields to update.');
+  }
+  return updates;
+}
+
+/** Localities: POST /api/localities */
+function createLocalityBody(req) {
+  requireFields(req.body, ['clientId', 'label'], { message: 'clientId and label are required.' });
+  return {
+    clientId: objectId(req.body.clientId, 'Client id'),
+    label: nonEmptyString(req.body.label, 'Label', { maxLength: 200 }),
+    address: optionalString(req.body.address, 'Address', { maxLength: 500 }),
+    notes: optionalString(req.body.notes, 'Notes', { maxLength: 2000 }),
+  };
+}
+
+/** Localities: PATCH /api/localities/:id */
+function updateLocalityBody(req) {
+  const updates = { id: objectId(req.params.id, 'Locality id') };
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'label')) {
+    updates.label = nonEmptyString(req.body.label, 'Label', { maxLength: 200 });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'address')) {
+    updates.address = optionalString(req.body.address, 'Address', { maxLength: 500 });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'notes')) {
+    updates.notes = optionalString(req.body.notes, 'Notes', { maxLength: 2000 });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'clientId')) {
+    updates.clientId = objectId(req.body.clientId, 'Client id');
+  }
+  if (
+    !('label' in updates) &&
+    !('address' in updates) &&
+    !('notes' in updates) &&
+    !('clientId' in updates)
+  ) {
+    throw new ValidationError('No valid fields to update.');
+  }
+  return updates;
+}
+
+/** Rates: POST /api/maids/:id/rates */
+function createRateBody(req) {
+  requireFields(req.body, ['hourlyRate', 'effectiveFrom'], {
+    message: 'hourlyRate and effectiveFrom are required.',
+  });
+  const hourlyRate = Number(req.body.hourlyRate);
+  if (!Number.isFinite(hourlyRate) || hourlyRate < 0) {
+    throw new ValidationError('hourlyRate must be a non-negative number.');
+  }
+  const currency = optionalString(req.body.currency, 'Currency', {
+    maxLength: 3,
+    defaultValue: 'USD',
+  });
+  if (currency && !/^[A-Za-z]{3}$/.test(currency)) {
+    throw new ValidationError('currency must be a 3-letter ISO code.');
+  }
+  return {
+    maidId: objectId(req.params.id, 'Maid id'),
+    hourlyRate,
+    currency: (currency || 'USD').toUpperCase(),
+    effectiveFrom: parseDate(req.body.effectiveFrom, 'effectiveFrom'),
+    effectiveTo: parseDate(req.body.effectiveTo, 'effectiveTo', { required: false }),
+  };
+}
+
+/** Rates: PATCH /api/maids/:maidId/rates/:rateId */
+function updateRateBody(req) {
+  const updates = {
+    maidId: objectId(req.params.id, 'Maid id'),
+    rateId: objectId(req.params.rateId, 'Rate id'),
+  };
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'hourlyRate')) {
+    const hourlyRate = Number(req.body.hourlyRate);
+    if (!Number.isFinite(hourlyRate) || hourlyRate < 0) {
+      throw new ValidationError('hourlyRate must be a non-negative number.');
+    }
+    updates.hourlyRate = hourlyRate;
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'currency')) {
+    const currency = optionalString(req.body.currency, 'Currency', { maxLength: 3 });
+    if (currency && !/^[A-Za-z]{3}$/.test(currency)) {
+      throw new ValidationError('currency must be a 3-letter ISO code.');
+    }
+    updates.currency = (currency || 'USD').toUpperCase();
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'effectiveFrom')) {
+    updates.effectiveFrom = parseDate(req.body.effectiveFrom, 'effectiveFrom');
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'effectiveTo')) {
+    updates.effectiveTo = parseDate(req.body.effectiveTo, 'effectiveTo', { required: false });
+  }
+  if (
+    !('hourlyRate' in updates) &&
+    !('currency' in updates) &&
+    !('effectiveFrom' in updates) &&
+    !('effectiveTo' in updates)
+  ) {
+    throw new ValidationError('No valid fields to update.');
+  }
+  return updates;
+}
+
 module.exports = {
   PERMISSION_SCOPES,
   ASSET_KINDS,
@@ -190,4 +440,15 @@ module.exports = {
   createAssetBody,
   actionLogQuery,
   paramObjectId,
+  createCompanyBody,
+  updateCompanyBody,
+  addCompanyMemberBody,
+  createMaidBody,
+  updateMaidBody,
+  createClientBody,
+  updateClientBody,
+  createLocalityBody,
+  updateLocalityBody,
+  createRateBody,
+  updateRateBody,
 };

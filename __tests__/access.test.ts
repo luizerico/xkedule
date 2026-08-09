@@ -1,4 +1,4 @@
-import { canAccess, type AccessSnapshot } from '@/lib/access';
+import { canAccess, isCompanyStaff, type AccessSnapshot } from '@/lib/access';
 
 function snapshot(partial: Partial<AccessSnapshot>): AccessSnapshot {
   return {
@@ -45,5 +45,35 @@ describe('canAccess', () => {
     });
     expect(canAccess(access, 'SURVEY:READ', { allowAnyInstance: true })).toBe(true);
     expect(canAccess(access, 'SURVEY:READ', { resourceId: 'other' })).toBe(false);
+  });
+});
+
+describe('isCompanyStaff', () => {
+  it('is true for OWNER and STAFF memberships', () => {
+    expect(
+      isCompanyStaff(
+        snapshot({
+          membership: { id: 'm1', role: 'OWNER', companyId: 'c1' },
+        })
+      )
+    ).toBe(true);
+    expect(
+      isCompanyStaff(
+        snapshot({
+          membership: { id: 'm1', role: 'STAFF', companyId: 'c1' },
+        })
+      )
+    ).toBe(true);
+  });
+
+  it('is false for MAID/CLIENT or missing membership', () => {
+    expect(
+      isCompanyStaff(
+        snapshot({
+          membership: { id: 'm1', role: 'MAID', companyId: 'c1' },
+        })
+      )
+    ).toBe(false);
+    expect(isCompanyStaff(snapshot({}))).toBe(false);
   });
 });

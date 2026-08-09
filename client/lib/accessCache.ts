@@ -1,6 +1,6 @@
 import type { AccessSnapshot } from '@/lib/access';
 
-const CACHE_KEY = 'rbac_access_cache_v1';
+const CACHE_KEY = 'rbac_access_cache_v2';
 /** Reuse cached /auth/me access for this long before refetching. */
 export const ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
 

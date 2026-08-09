@@ -45,6 +45,10 @@ function createApp({ fallback } = {}) {
   app.use('/api/permissions', require('./routes/permissionRoutes'));
   app.use('/api/logs', actionLogRoutes);
   app.use('/api/reports', require('./routes/reportsProxyRoutes'));
+  app.use('/api/companies', require('./routes/companyRoutes'));
+  app.use('/api/maids', require('./routes/maidRoutes'));
+  app.use('/api/clients', require('./routes/clientRoutes'));
+  app.use('/api/localities', require('./routes/localityRoutes'));
 
   if (typeof fallback === 'function') {
     app.use(fallback);

@@ -406,18 +406,36 @@ exports.getCurrentUser = async (req, res) => {
   try {
     const fresh = await User.findById(req.user._id).select(USER_PUBLIC_EXCLUDE);
     const withGroups = await attachUserGroups(fresh || req.user);
+    const { resolveUserMembership } = require('../middleware/companyContext');
+    const resolved = await resolveUserMembership(req.user._id);
 
     res.status(200).json({
       user: {
         id: withGroups._id,
         username: withGroups.username,
         email: withGroups.email,
+        displayName: withGroups.displayName || '',
         roleId: withGroups.roleId,
         isVerified: withGroups.isVerified,
         lastLoginAt: withGroups.lastLoginAt || null,
         googleId: withGroups.googleId || null,
         groups: withGroups.groups || [],
       },
+      membership: resolved
+        ? {
+            id: resolved.membership._id,
+            role: resolved.membership.role,
+            companyId: resolved.membership.companyId,
+          }
+        : null,
+      company: resolved
+        ? {
+            id: resolved.company._id,
+            name: resolved.company.name,
+            status: resolved.company.status,
+            timezone: resolved.company.timezone,
+          }
+        : null,
       session: req.session
         ? {
             sessionId: req.session.sessionId,

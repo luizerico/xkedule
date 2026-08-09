@@ -11,11 +11,12 @@ const {
   isBlank,
 } = require('./index');
 const { PERMISSION_RESOURCE_TYPES } = require('../constants/rbac');
-const { COMPANY_ROLES, COMPANY_STATUSES } = require('../constants/companyRoles');
+const { COMPANY_STATUSES } = require('../constants/companyStatuses');
 const { VISIT_STATUSES } = require('../constants/visitStatuses');
 
-const PERMISSION_SCOPES = ['READ', 'WRITE', 'CREATE', 'DELETE', 'ADMIN'];
-const ASSET_KINDS = ['DOCUMENT', 'DASHBOARD', 'DATASET'];
+const { ACTIONS, ASSET_KINDS: DOMAIN_ASSET_KINDS } = require('../constants/rbac');
+const PERMISSION_SCOPES = [...ACTIONS];
+const ASSET_KINDS = [...DOMAIN_ASSET_KINDS];
 
 /** Auth: POST /api/auth/register */
 function registerBody(req) {
@@ -105,7 +106,7 @@ function createGroupBody(req) {
   };
 }
 
-/** Membership: add/remove member */
+/** Groups: add/remove member */
 function groupMemberBody(req) {
   return {
     groupId: objectId(req.params.groupId, 'Group id'),
@@ -113,7 +114,7 @@ function groupMemberBody(req) {
   };
 }
 
-/** Membership: update group permissions */
+/** Groups: update group permissions (deprecated ACL path) */
 function groupPermissionsBody(req) {
   const scopes = req.body?.scopes;
   if (!Array.isArray(scopes) || scopes.length === 0) {
@@ -148,15 +149,14 @@ function groupPermissionsBody(req) {
   };
 }
 
-/** Assets: POST /api/assets */
+/** Assets: POST /api/assets — prefer dedicated /companies /maids /clients /staff /localities APIs. */
 function createAssetBody(req) {
   const name = nonEmptyString(req.body?.name, 'Asset name', { maxLength: 200 });
-  const kind = String(req.body?.kind || 'DOCUMENT').toUpperCase();
-  if (kind === 'SURVEY') {
-    throw new ValidationError('Use the surveys API to create Survey assets.');
-  }
+  const kind = String(req.body?.kind || '').toUpperCase();
   if (!ASSET_KINDS.includes(kind)) {
-    throw new ValidationError('Invalid asset kind.');
+    throw new ValidationError(
+      `Invalid asset kind. Use dedicated APIs for ${ASSET_KINDS.join(', ')}.`
+    );
   }
   return {
     name,
@@ -242,12 +242,8 @@ function updateCompanyBody(req) {
   return { id: objectId(req.params.id, 'Company id'), ...updates };
 }
 
-/** Companies: POST /api/companies/:id/members */
+/** Companies: POST /api/companies/:id/members (links a user as Staff). */
 function addCompanyMemberBody(req) {
-  const role = oneOf(req.body?.role, COMPANY_ROLES, 'role', {
-    normalize: (v) => String(v || '').toUpperCase(),
-  });
-
   let userId = null;
   if (!isBlank(req.body?.userId)) {
     userId = objectId(req.body.userId, 'User id');
@@ -259,22 +255,35 @@ function addCompanyMemberBody(req) {
   }
 
   if (!userId && !email) {
-    throw new ValidationError('Provide userId or email to link a member.');
+    throw new ValidationError('Provide userId or email to link a staff member.');
   }
+
+  const name = isBlank(req.body?.name)
+    ? null
+    : nonEmptyString(req.body.name, 'Name', { maxLength: 200 });
 
   return {
     companyId: objectId(req.params.id, 'Company id'),
-    role,
     userId,
     email,
+    name,
   };
+}
+
+/** Reads name from body.name, falling back to legacy body.displayName. */
+function nameOrDisplayName(body, { required = true } = {}) {
+  const raw = isBlank(body?.name) ? body?.displayName : body?.name;
+  if (isBlank(raw)) {
+    if (required) throw new ValidationError('name is required.');
+    return undefined;
+  }
+  return nonEmptyString(raw, 'Name', { maxLength: 200 });
 }
 
 /** Maids: POST /api/maids */
 function createMaidBody(req) {
-  requireFields(req.body, ['displayName'], { message: 'displayName is required.' });
   return {
-    displayName: nonEmptyString(req.body.displayName, 'Display name', { maxLength: 200 }),
+    name: nameOrDisplayName(req.body),
     userId: optionalObjectId(req.body.userId, 'User id'),
     active: booleanFlag(req.body.active, { defaultValue: true }),
   };
@@ -283,8 +292,11 @@ function createMaidBody(req) {
 /** Maids: PATCH /api/maids/:id */
 function updateMaidBody(req) {
   const updates = { id: objectId(req.params.id, 'Maid id') };
-  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'displayName')) {
-    updates.displayName = nonEmptyString(req.body.displayName, 'Display name', { maxLength: 200 });
+  if (
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'name') ||
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'displayName')
+  ) {
+    updates.name = nameOrDisplayName(req.body);
   }
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'active')) {
     updates.active = booleanFlag(req.body.active);
@@ -292,7 +304,7 @@ function updateMaidBody(req) {
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'userId')) {
     updates.userId = optionalObjectId(req.body.userId, 'User id');
   }
-  if (!('displayName' in updates) && !('active' in updates) && !('userId' in updates)) {
+  if (!('name' in updates) && !('active' in updates) && !('userId' in updates)) {
     throw new ValidationError('No valid fields to update.');
   }
   return updates;
@@ -300,9 +312,8 @@ function updateMaidBody(req) {
 
 /** Clients: POST /api/clients */
 function createClientBody(req) {
-  requireFields(req.body, ['displayName'], { message: 'displayName is required.' });
   return {
-    displayName: nonEmptyString(req.body.displayName, 'Display name', { maxLength: 200 }),
+    name: nameOrDisplayName(req.body),
     userId: optionalObjectId(req.body.userId, 'User id'),
     active: booleanFlag(req.body.active, { defaultValue: true }),
   };
@@ -311,8 +322,11 @@ function createClientBody(req) {
 /** Clients: PATCH /api/clients/:id */
 function updateClientBody(req) {
   const updates = { id: objectId(req.params.id, 'Client id') };
-  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'displayName')) {
-    updates.displayName = nonEmptyString(req.body.displayName, 'Display name', { maxLength: 200 });
+  if (
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'name') ||
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'displayName')
+  ) {
+    updates.name = nameOrDisplayName(req.body);
   }
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'active')) {
     updates.active = booleanFlag(req.body.active);
@@ -320,7 +334,37 @@ function updateClientBody(req) {
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'userId')) {
     updates.userId = optionalObjectId(req.body.userId, 'User id');
   }
-  if (!('displayName' in updates) && !('active' in updates) && !('userId' in updates)) {
+  if (!('name' in updates) && !('active' in updates) && !('userId' in updates)) {
+    throw new ValidationError('No valid fields to update.');
+  }
+  return updates;
+}
+
+/** Staff: POST /api/staff */
+function createStaffBody(req) {
+  return {
+    name: nameOrDisplayName(req.body),
+    userId: optionalObjectId(req.body.userId, 'User id'),
+    active: booleanFlag(req.body.active, { defaultValue: true }),
+  };
+}
+
+/** Staff: PATCH /api/staff/:id */
+function updateStaffBody(req) {
+  const updates = { id: objectId(req.params.id, 'Staff id') };
+  if (
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'name') ||
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'displayName')
+  ) {
+    updates.name = nameOrDisplayName(req.body);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'active')) {
+    updates.active = booleanFlag(req.body.active);
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'userId')) {
+    updates.userId = optionalObjectId(req.body.userId, 'User id');
+  }
+  if (!('name' in updates) && !('active' in updates) && !('userId' in updates)) {
     throw new ValidationError('No valid fields to update.');
   }
   return updates;
@@ -328,10 +372,11 @@ function updateClientBody(req) {
 
 /** Localities: POST /api/localities */
 function createLocalityBody(req) {
-  requireFields(req.body, ['clientId', 'label'], { message: 'clientId and label are required.' });
+  requireFields(req.body, ['clientId'], { message: 'clientId is required.' });
+  const nameRaw = isBlank(req.body?.name) ? req.body?.label : req.body?.name;
   return {
     clientId: objectId(req.body.clientId, 'Client id'),
-    label: nonEmptyString(req.body.label, 'Label', { maxLength: 200 }),
+    name: nonEmptyString(nameRaw, 'Name', { maxLength: 200 }),
     address: optionalString(req.body.address, 'Address', { maxLength: 500 }),
     notes: optionalString(req.body.notes, 'Notes', { maxLength: 2000 }),
   };
@@ -340,8 +385,12 @@ function createLocalityBody(req) {
 /** Localities: PATCH /api/localities/:id */
 function updateLocalityBody(req) {
   const updates = { id: objectId(req.params.id, 'Locality id') };
-  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'label')) {
-    updates.label = nonEmptyString(req.body.label, 'Label', { maxLength: 200 });
+  if (
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'name') ||
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'label')
+  ) {
+    const nameRaw = isBlank(req.body?.name) ? req.body?.label : req.body?.name;
+    updates.name = nonEmptyString(nameRaw, 'Name', { maxLength: 200 });
   }
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'address')) {
     updates.address = optionalString(req.body.address, 'Address', { maxLength: 500 });
@@ -353,7 +402,7 @@ function updateLocalityBody(req) {
     updates.clientId = objectId(req.body.clientId, 'Client id');
   }
   if (
-    !('label' in updates) &&
+    !('name' in updates) &&
     !('address' in updates) &&
     !('notes' in updates) &&
     !('clientId' in updates)
@@ -425,13 +474,35 @@ function updateRateBody(req) {
   return updates;
 }
 
+function parseMaidIds(body) {
+  const ids = [];
+  if (Array.isArray(body?.maidIds)) {
+    for (const raw of body.maidIds) {
+      ids.push(objectId(raw, 'Maid id'));
+    }
+  }
+  if (!isBlank(body?.maidId)) {
+    ids.push(objectId(body.maidId, 'Maid id'));
+  }
+  return [...new Set(ids.map(String))];
+}
+
 /** Visits: POST /api/visits */
 function createVisitBody(req) {
-  requireFields(req.body, ['maidId', 'clientId', 'localityId', 'scheduledStart', 'scheduledEnd'], {
-    message: 'maidId, clientId, localityId, scheduledStart, and scheduledEnd are required.',
+  requireFields(req.body, ['clientId', 'localityId', 'scheduledStart', 'scheduledEnd'], {
+    message: 'clientId, localityId, scheduledStart, and scheduledEnd are required.',
   });
+  const maidIds = parseMaidIds(req.body);
+  const teamGroupId = !isBlank(req.body?.teamGroupId)
+    ? objectId(req.body.teamGroupId, 'Team group id')
+    : null;
+  if (!maidIds.length && !teamGroupId) {
+    throw new ValidationError('Provide maidId, maidIds, and/or teamGroupId.');
+  }
   const body = {
-    maidId: objectId(req.body.maidId, 'Maid id'),
+    maidIds,
+    maidId: maidIds[0] || undefined,
+    teamGroupId,
     clientId: objectId(req.body.clientId, 'Client id'),
     localityId: objectId(req.body.localityId, 'Locality id'),
     scheduledStart: parseDate(req.body.scheduledStart, 'scheduledStart'),
@@ -449,8 +520,17 @@ function createVisitBody(req) {
 /** Visits: PATCH /api/visits/:id */
 function updateVisitBody(req) {
   const updates = { id: objectId(req.params.id, 'Visit id') };
-  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'maidId')) {
-    updates.maidId = objectId(req.body.maidId, 'Maid id');
+  if (
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'maidId') ||
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'maidIds')
+  ) {
+    updates.maidIds = parseMaidIds(req.body);
+    updates.maidId = updates.maidIds[0];
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'teamGroupId')) {
+    updates.teamGroupId = isBlank(req.body.teamGroupId)
+      ? null
+      : objectId(req.body.teamGroupId, 'Team group id');
   }
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'clientId')) {
     updates.clientId = objectId(req.body.clientId, 'Client id');
@@ -474,6 +554,8 @@ function updateVisitBody(req) {
   }
   if (
     !('maidId' in updates) &&
+    !('maidIds' in updates) &&
+    !('teamGroupId' in updates) &&
     !('clientId' in updates) &&
     !('localityId' in updates) &&
     !('scheduledStart' in updates) &&
@@ -536,6 +618,8 @@ module.exports = {
   updateMaidBody,
   createClientBody,
   updateClientBody,
+  createStaffBody,
+  updateStaffBody,
   createLocalityBody,
   updateLocalityBody,
   createRateBody,

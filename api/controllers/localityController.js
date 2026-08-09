@@ -1,5 +1,5 @@
-const Locality = require('../models/Locality');
-const ClientProfile = require('../models/ClientProfile');
+const Locality = require('../models/assets/Locality');
+const Client = require('../models/assets/Client');
 const { sendError, sendServerError, ERROR_CODES } = require('../utils/httpErrors');
 const {
   parseListQuery,
@@ -8,10 +8,19 @@ const {
   textSearchOr,
   escapeRegex,
 } = require('../utils/listQuery');
-const { assertSameCompany } = require('../middleware/companyContext');
-const { STAFF_ROLES } = require('../constants/companyRoles');
+const {
+  assertSameCompany,
+  isStaffProfile,
+  isClientProfile,
+} = require('../middleware/companyContext');
+const { recordAction } = require('../services/actionLogService');
+const { userHasPermission } = require('../services/rbacService');
 
-const LOCALITY_SORT_FIELDS = new Set(['label', 'createdAt', 'updatedAt']);
+const LOCALITY_SORT_FIELDS = new Set(['name', 'createdAt', 'updatedAt']);
+
+function normalizeSortField(value) {
+  return value === 'label' ? 'name' : value;
+}
 
 function presentLocality(locality) {
   const doc = typeof locality.toObject === 'function' ? locality.toObject() : locality;
@@ -19,16 +28,13 @@ function presentLocality(locality) {
     _id: doc._id,
     companyId: doc.companyId,
     clientId: doc.clientId,
-    label: doc.label,
+    name: doc.name,
+    label: doc.name,
     address: doc.address,
     notes: doc.notes,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
-}
-
-function isStaffRole(role) {
-  return STAFF_ROLES.includes(String(role || '').toUpperCase());
 }
 
 async function findLocalityInCompany(localityId, companyId) {
@@ -40,39 +46,65 @@ async function findLocalityInCompany(localityId, companyId) {
 }
 
 async function assertClientInCompany(clientId, companyId) {
-  const client = await ClientProfile.findById(clientId).lean();
+  const client = await Client.findById(clientId).lean();
   if (!client || !assertSameCompany(client.companyId, companyId)) {
     return null;
   }
   return client;
 }
 
+/**
+ * Staff/admin/COMPANY:VIEW+ see all localities; a client-linked user sees only
+ * localities for their own client profile.
+ */
 async function resolveLinkedClientId(req) {
-  const role = String(req.companyRole || '').toUpperCase();
-  if (req.isPlatformAdmin || isStaffRole(role)) {
+  if (req.isPlatformAdmin || isStaffProfile(req)) {
     return null;
   }
-  if (role !== 'CLIENT') {
-    return { empty: true };
+
+  const canView = await userHasPermission(req.user, 'COMPANY:VIEW', {
+    resourceId: req.companyId,
+  });
+  const canManage = await userHasPermission(req.user, 'COMPANY:MANAGE', {
+    resourceId: req.companyId,
+  });
+  if (canView || canManage) {
+    return null;
   }
-  const client = await ClientProfile.findOne({
-    companyId: req.companyId,
-    userId: req.user._id,
-  })
-    .select('_id')
-    .lean();
-  if (!client) {
-    return { empty: true };
+
+  if (isClientProfile(req) && req.companyProfile) {
+    return { clientId: req.companyProfile._id };
   }
-  return { clientId: client._id };
+
+  return { empty: true };
+}
+
+function logLocalityAction(req, action, locality, meta = {}) {
+  return recordAction({
+    method: req.method,
+    path: req.originalUrl || req.path,
+    action,
+    statusCode: 200,
+    username: req.user?.username,
+    userId: req.user?._id,
+    resourceType: 'LOCALITY',
+    resourceId: locality?._id,
+    success: true,
+    ipAddress: req.ip,
+    userAgent: req.get?.('user-agent'),
+    meta: {
+      companyId: String(req.companyId || ''),
+      ...meta,
+    },
+  });
 }
 
 exports.listLocalities = async (req, res) => {
   try {
     const { page: rawPage, limit, sortField, sortOrder, orderLabel } = parseListQuery(
-      req.query,
+      { ...req.query, sort: normalizeSortField(req.query.sort) },
       LOCALITY_SORT_FIELDS,
-      'label'
+      'name'
     );
 
     const filter = { companyId: req.companyId };
@@ -85,10 +117,11 @@ exports.listLocalities = async (req, res) => {
       filter.clientId = req.query.clientId;
     }
 
-    const qOr = textSearchOr(['label', 'address'], req.query.q);
+    const qOr = textSearchOr(['name', 'address'], req.query.q);
     if (qOr) filter.$or = qOr;
-    if (req.query.label) {
-      filter.label = { $regex: escapeRegex(String(req.query.label).trim()), $options: 'i' };
+    const nameQuery = req.query.name || req.query.label;
+    if (nameQuery) {
+      filter.name = { $regex: escapeRegex(String(nameQuery).trim()), $options: 'i' };
     }
 
     const total = await Locality.countDocuments(filter);
@@ -140,7 +173,7 @@ exports.getLocality = async (req, res) => {
 
 exports.createLocality = async (req, res) => {
   try {
-    const { clientId, label, address, notes } = req.validated;
+    const { clientId, name, address, notes } = req.validated;
     const client = await assertClientInCompany(clientId, req.companyId);
     if (!client) {
       return sendError(res, 400, 'Client not found in this company.', ERROR_CODES.VALIDATION);
@@ -149,9 +182,17 @@ exports.createLocality = async (req, res) => {
     const locality = await Locality.create({
       companyId: req.companyId,
       clientId,
-      label,
+      name,
       address: address || '',
       notes: notes || '',
+      ownerId: req.user._id,
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
+    });
+
+    await logLocalityAction(req, 'locality.create', locality, {
+      name: locality.name,
+      clientId: String(clientId),
     });
 
     res.status(201).json({ locality: presentLocality(locality) });
@@ -175,12 +216,15 @@ exports.updateLocality = async (req, res) => {
       locality.clientId = req.validated.clientId;
     }
 
-    for (const key of ['label', 'address', 'notes']) {
+    for (const key of ['name', 'address', 'notes']) {
       if (Object.prototype.hasOwnProperty.call(req.validated, key)) {
         locality[key] = req.validated[key];
       }
     }
+    locality.updatedBy = req.user._id;
     await locality.save();
+
+    await logLocalityAction(req, 'locality.update', locality, {});
 
     res.status(200).json({ locality: presentLocality(locality) });
   } catch (error) {
@@ -195,6 +239,7 @@ exports.deleteLocality = async (req, res) => {
       return sendError(res, 404, 'Locality not found.', ERROR_CODES.NOT_FOUND);
     }
     await Locality.deleteOne({ _id: locality._id });
+    await logLocalityAction(req, 'locality.delete', locality, {});
     res.status(200).json({ message: 'Locality deleted.', id: locality._id });
   } catch (error) {
     return sendServerError(res, error, 'Error deleting locality.');

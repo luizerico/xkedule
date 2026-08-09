@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { apiGet, apiPatch, apiPost } from '@/lib/apiUtils';
+import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/apiUtils';
 import { useToast } from '@/components/ToastProvider';
 import { useAccess } from '@/components/AccessProvider';
 import Breadcrumbs from '@/components/ui/Breadcrumbs';
@@ -25,6 +25,7 @@ interface VisitRecord {
   actualEnd?: string | null;
   notes?: string;
   maid?: NamedRef | null;
+  maids?: NamedRef[];
   client?: NamedRef | null;
   locality?: NamedRef | null;
   maidId: string;
@@ -112,6 +113,7 @@ export default function VisitsPage() {
   const [scheduledEnd, setScheduledEnd] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [conflicts, setConflicts] = useState<VisitRecord[] | null>(null);
 
   const weekFrom = useMemo(() => weekAnchor.toISOString(), [weekAnchor]);
   const weekTo = useMemo(() => endOfWeek(weekAnchor).toISOString(), [weekAnchor]);
@@ -182,6 +184,7 @@ export default function VisitsPage() {
     setClientId('');
     setLocalityId('');
     setNotes('');
+    setConflicts(null);
     setCreateOpen(true);
     await loadFormOptions();
   };
@@ -190,6 +193,7 @@ export default function VisitsPage() {
     event.preventDefault();
     setSaving(true);
     setError(null);
+    setConflicts(null);
     try {
       await apiPost('/visits', {
         maidId,
@@ -203,6 +207,10 @@ export default function VisitsPage() {
       setCreateOpen(false);
       await load();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && Array.isArray(err.details?.conflicts)) {
+        setConflicts(err.details.conflicts as VisitRecord[]);
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed to create visit.');
     } finally {
       setSaving(false);
@@ -527,6 +535,47 @@ export default function VisitsPage() {
             {saving ? 'Saving…' : 'Create visit'}
           </AccessPrimaryButton>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(conflicts)}
+        onClose={() => setConflicts(null)}
+        title="Scheduling conflict"
+        size="lg"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--muted)]">
+            One or more maids are already booked during this window. Choose a different time or
+            maid, or review the conflicting visit(s) below.
+          </p>
+          <ul className="space-y-2">
+            {(conflicts || []).map((visit) => (
+              <li
+                key={visit._id}
+                className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+              >
+                <p className="font-medium">
+                  {formatRange(visit.scheduledStart, visit.scheduledEnd)}
+                </p>
+                <p className="mt-0.5">
+                  {(visit.maids?.length
+                    ? visit.maids.map((m) => m.displayName).join(', ')
+                    : visit.maid?.displayName) || 'Maid'}{' '}
+                  · {visit.client?.displayName || 'Client'}
+                </p>
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setConflicts(null)}
+              className="rounded-md border border-[var(--border)] px-4 py-2 text-sm hover:bg-[var(--accent-soft)]"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

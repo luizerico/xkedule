@@ -11,21 +11,25 @@ const PRINCIPAL_TYPES = ['USER', 'GROUP'];
 const RESOURCE_TYPES = [...ASSET_KINDS];
 const PERMISSION_RESOURCE_TYPES = [...ASSET_KINDS];
 
-const ACTIONS = ['READ', 'WRITE', 'CREATE', 'DELETE', 'ADMIN'];
+/** Domain actions (not CRUD). ADMIN implies all. */
+const ACTIONS = ['VIEW', 'MANAGE', 'SCHEDULE', 'ASSOCIATE', 'REPORT', 'CHECK_IN', 'ADMIN'];
 
 const RESOURCE_TYPE_LABELS = {
-  DOCUMENT: 'Documents',
-  DASHBOARD: 'Dashboards',
-  DATASET: 'Datasets',
-  SURVEY: 'Surveys',
+  COMPANY: 'Companies',
+  CLIENT: 'Clients',
+  STAFF: 'Staff',
+  MAID: 'Maids',
+  LOCALITY: 'Localities',
 };
 
 const ACTION_LABELS = {
   ADMIN: 'Full control',
-  WRITE: 'Modify',
-  READ: 'Read',
-  CREATE: 'Create',
-  DELETE: 'Delete',
+  VIEW: 'View',
+  MANAGE: 'Manage',
+  SCHEDULE: 'Schedule',
+  ASSOCIATE: 'Associate',
+  REPORT: 'Reports',
+  CHECK_IN: 'Check-in / out',
 };
 
 function buildFullAdminPermissions(groupId) {
@@ -59,13 +63,19 @@ function parsePermissionString(permission) {
   const resourceType = String(resourceTypeRaw || '').toUpperCase();
   const action = String(actionRaw || '').toUpperCase();
 
-  if (!ACTIONS.includes(action)) {
+  if (!action) {
     return null;
   }
 
-  // Identity route guards (USER:*, GROUP:*) — not asset permission rows.
+  // Identity route guards (USER:*, GROUP:*, LOG:*) — not asset permission rows.
+  // Access is solely gated by admin-group membership, so any action label is
+  // accepted here (routes still use legacy CRUD-style labels for readability).
   if (IDENTITY_RESOURCE_TYPES.includes(resourceType)) {
     return { resourceType, action, identity: true };
+  }
+
+  if (!ACTIONS.includes(action)) {
+    return null;
   }
 
   if (!RESOURCE_TYPES.includes(resourceType)) {
@@ -79,7 +89,7 @@ function actionIsAllowed(requiredAction, grantedActions) {
   if (grantedActions.has('ADMIN') || grantedActions.has(requiredAction)) {
     return true;
   }
-  return requiredAction === 'CREATE' && grantedActions.has('WRITE');
+  return false;
 }
 
 module.exports = {

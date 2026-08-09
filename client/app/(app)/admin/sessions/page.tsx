@@ -51,8 +51,8 @@ const DEFAULT_FILTERS = {
 
 export default function AdminSessionsPage() {
   const { pushToast } = useToast();
-  const { can, user, isAdmin } = useAccess();
-  const canDisconnectOthers = can('USER:WRITE');
+  const { user, isAdmin, ready } = useAccess();
+  const canDisconnectOthers = isAdmin;
 
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [applied, setApplied] = useState(DEFAULT_FILTERS);
@@ -127,6 +127,26 @@ export default function AdminSessionsPage() {
     if (sort !== field) return '';
     return order === 'asc' ? ' ↑' : ' ↓';
   };
+
+  if (ready && !isAdmin) {
+    return (
+      <div className="mx-auto max-w-7xl space-y-8">
+        <header className="border-b border-[var(--border)] pb-6">
+          <Breadcrumbs
+            items={[
+              { label: 'Home', href: '/' },
+              { label: 'Admin', href: '/admin' },
+              { label: 'Sessions' },
+            ]}
+          />
+          <h1 className="mt-2 text-3xl font-semibold">Active sessions</h1>
+        </header>
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-700" role="alert">
+          Session management is restricted to administrators.
+        </div>
+      </div>
+    );
+  }
 
   const disconnect = async () => {
     if (!pendingDisconnect) return;

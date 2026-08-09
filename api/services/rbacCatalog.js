@@ -4,7 +4,6 @@ const Permission = require('../models/Permission');
 const { findAssets } = require('../models/assets');
 const {
   RESOURCE_TYPE_LABELS,
-  ASSET_KINDS,
   PERMISSION_RESOURCE_TYPES,
 } = require('../constants/rbac');
 
@@ -13,24 +12,7 @@ function userDisplayName(user) {
   return user.username || user.email || null;
 }
 
-async function buildAssetOwnerMap(resourceIds = []) {
-  const filter = resourceIds.length ? { _id: { $in: resourceIds } } : {};
-  const assets = await findAssets(filter, {
-    populate: [
-      ['ownerId', 'username email'],
-      ['createdBy', 'username email'],
-    ],
-  });
-
-  const owners = new Map();
-  for (const asset of assets) {
-    const owner =
-      userDisplayName(asset.ownerId) || userDisplayName(asset.createdBy) || 'Unknown user';
-    owners.set(String(asset._id), owner);
-  }
-  return owners;
-}
-
+/** Normalize a Permission row's principal into { principalType, principalId } (string id). */
 function normalizePrincipal(policy) {
   if (policy.principalType && policy.principalId) {
     return {
@@ -44,6 +26,7 @@ function normalizePrincipal(policy) {
   };
 }
 
+/** Resolve display names for the USER/GROUP principals referenced by a set of Permission rows. */
 async function resolvePrincipalNames(rows) {
   const userIds = [
     ...new Set(
@@ -76,6 +59,24 @@ async function resolvePrincipalNames(rows) {
   return { userNameById, groupNameById };
 }
 
+async function buildAssetOwnerMap(resourceIds = []) {
+  const filter = resourceIds.length ? { _id: { $in: resourceIds } } : {};
+  const assets = await findAssets(filter, {
+    populate: [
+      ['ownerId', 'username email'],
+      ['createdBy', 'username email'],
+    ],
+  });
+
+  const owners = new Map();
+  for (const asset of assets) {
+    const owner =
+      userDisplayName(asset.ownerId) || userDisplayName(asset.createdBy) || 'Unknown user';
+    owners.set(String(asset._id), owner);
+  }
+  return owners;
+}
+
 async function listAllPermissions() {
   const permissions = await Permission.find({
     resourceType: { $in: PERMISSION_RESOURCE_TYPES },
@@ -86,10 +87,8 @@ async function listAllPermissions() {
   if (!permissions.length) return [];
 
   const { userNameById, groupNameById } = await resolvePrincipalNames(permissions);
-  const surveyIds = permissions
-    .filter((row) => row.resourceType === 'SURVEY' && row.resourceId)
-    .map((row) => row.resourceId);
-  const surveyOwners = await buildAssetOwnerMap(surveyIds);
+  const instanceIds = permissions.filter((row) => row.resourceId).map((row) => row.resourceId);
+  const owners = await buildAssetOwnerMap(instanceIds);
 
   return permissions.map((row) => {
     const principal = normalizePrincipal(row);
@@ -97,11 +96,6 @@ async function listAllPermissions() {
       principal.principalType === 'USER'
         ? userNameById.get(principal.principalId) || 'Unknown user'
         : groupNameById.get(principal.principalId) || 'Unknown group';
-
-    const owner =
-      row.resourceType === 'SURVEY' && row.resourceId
-        ? surveyOwners.get(String(row.resourceId)) || null
-        : null;
 
     return {
       _id: row._id,
@@ -114,7 +108,7 @@ async function listAllPermissions() {
       target: row.target,
       resourceId: row.resourceId,
       permission: row.permission,
-      owner,
+      owner: row.resourceId ? owners.get(String(row.resourceId)) || null : null,
     };
   });
 }
@@ -141,51 +135,39 @@ async function listPermissionCatalog() {
     objects: assets
       .filter((asset) => String(asset.kind).toUpperCase() === kind)
       .map((asset) => {
-        if (kind === 'SURVEY') {
-          const owner =
-            userDisplayName(asset.ownerId) || userDisplayName(asset.createdBy) || null;
-          return {
-            id: String(asset._id),
-            name: asset.name,
-            label: asset.name,
-            owner,
-            detail: owner ? `Owner: ${owner}` : undefined,
-          };
-        }
+        const owner =
+          userDisplayName(asset.ownerId) || userDisplayName(asset.createdBy) || null;
         return {
           id: String(asset._id),
           name: asset.name,
           label: asset.name,
+          owner,
+          detail: owner ? `Owner: ${owner}` : undefined,
         };
       }),
   }));
 
   return {
-    classes,
+    users: users.map((user) => ({
+      id: String(user._id),
+      username: user.username,
+      email: user.email,
+      label: user.email ? `${user.username} (${user.email})` : user.username,
+    })),
+    groups: groups.map((group) => ({
+      id: String(group._id),
+      name: group.name,
+      label: group.name,
+    })),
     resourceTypes: PERMISSION_RESOURCE_TYPES,
-    assetKinds: ASSET_KINDS,
-    principals: {
-      users: users.map((user) => ({
-        id: String(user._id),
-        name: user.username,
-        label: user.email ? `${user.username} (${user.email})` : user.username,
-        principalType: 'USER',
-      })),
-      groups: groups.map((group) => ({
-        id: String(group._id),
-        name: group.name,
-        label: group.name,
-        principalType: 'GROUP',
-      })),
-    },
+    classes,
   };
 }
 
 module.exports = {
-  buildAssetOwnerMap,
   listAllPermissions,
   listPermissionCatalog,
+  buildAssetOwnerMap,
   normalizePrincipal,
   resolvePrincipalNames,
-  userDisplayName,
 };

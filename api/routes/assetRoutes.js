@@ -42,7 +42,7 @@ function authorizeAssetById(action) {
       return sendError(res, 404, 'Asset not found.', ERROR_CODES.NOT_FOUND);
     }
     req.asset = asset;
-    const kind = String(asset.kind || 'DOCUMENT').toUpperCase();
+    const kind = String(asset.kind || '').toUpperCase();
     if (!(await userHasPermission(req.user, `${kind}:${action}`, { resourceId: asset._id }))) {
       return forbid(res, `${kind}:${action}`);
     }
@@ -52,27 +52,27 @@ function authorizeAssetById(action) {
 
 router.use(protect);
 
-router.get('/', authorizeAnyAssetKind('READ', { allowAnyInstance: true }), getAllAssets);
+router.get('/', authorizeAnyAssetKind('VIEW', { allowAnyInstance: true }), getAllAssets);
 
 router.post(
   '/',
   validate(createAssetBody),
   async (req, res, next) => {
-    const kind = req.validated?.kind || String(req.body.kind || 'DOCUMENT').toUpperCase();
-    if (!(await userHasPermission(req.user, `${kind}:CREATE`, {}))) {
-      return forbid(res, `${kind}:CREATE`);
+    const kind = req.validated?.kind || String(req.body.kind || '').toUpperCase();
+    if (!(await userHasPermission(req.user, `${kind}:MANAGE`, {}))) {
+      return forbid(res, `${kind}:MANAGE`);
     }
     return next();
   },
   createAsset
 );
 
-router.get('/:id', validate(paramObjectId('id', 'Asset id')), authorizeAssetById('READ'), getAssetById);
-router.put('/:id', validate(paramObjectId('id', 'Asset id')), authorizeAssetById('WRITE'), updateAsset);
+router.get('/:id', validate(paramObjectId('id', 'Asset id')), authorizeAssetById('VIEW'), getAssetById);
+router.put('/:id', validate(paramObjectId('id', 'Asset id')), authorizeAssetById('MANAGE'), updateAsset);
 router.delete(
   '/:id',
   validate(paramObjectId('id', 'Asset id')),
-  authorizeAssetById('DELETE'),
+  authorizeAssetById('MANAGE'),
   deleteAsset
 );
 

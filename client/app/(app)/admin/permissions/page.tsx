@@ -41,10 +41,11 @@ interface CatalogClass {
 }
 
 const FALLBACK_TABS: CatalogClass[] = [
-  { resourceType: 'DOCUMENT', label: 'Documents', objects: [] },
-  { resourceType: 'DASHBOARD', label: 'Dashboards', objects: [] },
-  { resourceType: 'DATASET', label: 'Datasets', objects: [] },
-  { resourceType: 'SURVEY', label: 'Surveys', objects: [] },
+  { resourceType: 'COMPANY', label: 'Companies', objects: [] },
+  { resourceType: 'CLIENT', label: 'Clients', objects: [] },
+  { resourceType: 'STAFF', label: 'Staff', objects: [] },
+  { resourceType: 'MAID', label: 'Maids', objects: [] },
+  { resourceType: 'LOCALITY', label: 'Localities', objects: [] },
 ];
 
 const PERMISSION_COLUMNS: ColumnDef[] = [
@@ -87,7 +88,7 @@ export default function AdminPermissionsPage() {
   const canWrite = can('GROUP:WRITE');
   const [permissions, setPermissions] = useState<PermissionRecord[]>([]);
   const [tabs, setTabs] = useState<CatalogClass[]>(FALLBACK_TABS);
-  const [activeType, setActiveType] = useState('SURVEY');
+  const [activeType, setActiveType] = useState('COMPANY');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
@@ -99,7 +100,7 @@ export default function AdminPermissionsPage() {
     principalType: 'USER' | 'GROUP' | null;
     principalId: string | null;
   }>({
-    resourceType: 'SURVEY',
+    resourceType: 'COMPANY',
     resourceId: null,
     allObjects: false,
     principalType: null,
@@ -201,8 +202,6 @@ export default function AdminPermissionsPage() {
         };
       });
   }, [permissions, activeType]);
-
-  const isSurveyTab = activeType === 'SURVEY';
 
   const catalogById = useMemo(() => {
     const map = new Map<string, CatalogClass['objects'][number]>();
@@ -313,10 +312,12 @@ export default function AdminPermissionsPage() {
 
   const actionLabels: Record<string, string> = {
     ADMIN: 'Full control',
-    WRITE: 'Modify',
-    READ: 'Read',
-    CREATE: 'Create',
-    DELETE: 'Delete',
+    VIEW: 'View',
+    MANAGE: 'Manage',
+    SCHEDULE: 'Schedule',
+    ASSOCIATE: 'Associate',
+    REPORT: 'Reports',
+    CHECK_IN: 'Check-in / out',
   };
 
   const formatActions = (actions: string[]) =>
@@ -334,8 +335,9 @@ export default function AdminPermissionsPage() {
         />
         <h1 className="mt-2 text-2xl font-semibold sm:text-3xl">Permission management</h1>
         <p className="mt-2 text-sm text-[var(--muted)] sm:text-base">
-          Windows-style access control for assets only. Choose an asset type tab, then edit
-          permissions for objects of that type.
+          Windows-style access control for domain assets (Company, Client, Staff, Maid, Locality).
+          Choose an asset type tab, then edit VIEW / MANAGE / SCHEDULE / ASSOCIATE / REPORT /
+          CHECK_IN / ADMIN permissions for objects of that type.
         </p>
       </header>
 
@@ -514,11 +516,9 @@ export default function AdminPermissionsPage() {
                         {group.detail ? (
                           <p className="mt-0.5 text-xs text-[var(--muted)]">{group.detail}</p>
                         ) : null}
-                        {isSurveyTab ? (
-                          <p className="mt-1 text-xs text-[var(--muted)]">
-                            Owner: {group.owner || '—'}
-                          </p>
-                        ) : null}
+                        <p className="mt-1 text-xs text-[var(--muted)]">
+                          Owner: {group.owner || '—'}
+                        </p>
                         <p className="mt-1 text-xs text-[var(--muted)]">
                           {group.principals.length} principal
                           {group.principals.length === 1 ? '' : 's'}
@@ -578,7 +578,7 @@ export default function AdminPermissionsPage() {
                     {isVisible('asset') ? (
                       <th className="px-4 py-3 font-medium">Asset</th>
                     ) : null}
-                    {isVisible('owner') && isSurveyTab ? (
+                    {isVisible('owner') ? (
                       <th className="px-4 py-3 font-medium">Owner</th>
                     ) : null}
                     {isVisible('principals') ? (
@@ -598,7 +598,7 @@ export default function AdminPermissionsPage() {
                     const colSpan =
                       1 +
                       (isVisible('asset') ? 1 : 0) +
-                      (isVisible('owner') && isSurveyTab ? 1 : 0) +
+                      (isVisible('owner') ? 1 : 0) +
                       (isVisible('principals') ? 1 : 0) +
                       (isVisible('grantedTo') ? 1 : 0) +
                       (isVisible('actions') ? 1 : 0);
@@ -643,7 +643,7 @@ export default function AdminPermissionsPage() {
                               ) : null}
                             </td>
                           ) : null}
-                          {isVisible('owner') && isSurveyTab ? (
+                          {isVisible('owner') ? (
                             <td className="px-4 py-3">{group.owner || '—'}</td>
                           ) : null}
                           {isVisible('principals') ? (

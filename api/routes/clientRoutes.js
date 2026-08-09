@@ -7,9 +7,8 @@ const {
   updateClient,
   deleteClient,
 } = require('../controllers/clientController');
-const { protect } = require('../middleware/authMiddleware');
-const { requireCompany, requireCompanyRole } = require('../middleware/companyContext');
-const { STAFF_ROLES } = require('../constants/companyRoles');
+const { protect, authorize } = require('../middleware/authMiddleware');
+const { requireCompany } = require('../middleware/companyContext');
 const { validate } = require('../middleware/validate');
 const {
   createClientBody,
@@ -19,12 +18,18 @@ const {
 
 router.use(protect);
 router.use(requireCompany({ allowAdminOverride: true }));
-router.use(requireCompanyRole(...STAFF_ROLES));
 
+// Anyone with company context can list/view clients (controller/company scope enforces isolation).
 router.get('/', listClients);
-router.post('/', validate(createClientBody), createClient);
 router.get('/:id', validate(paramObjectId('id', 'Client id')), getClient);
-router.patch('/:id', validate(updateClientBody), updateClient);
-router.delete('/:id', validate(paramObjectId('id', 'Client id')), deleteClient);
+
+router.post('/', authorize('COMPANY:MANAGE', { allowAnyInstance: true }), validate(createClientBody), createClient);
+router.patch('/:id', authorize('COMPANY:MANAGE', { allowAnyInstance: true }), validate(updateClientBody), updateClient);
+router.delete(
+  '/:id',
+  authorize('COMPANY:MANAGE', { allowAnyInstance: true }),
+  validate(paramObjectId('id', 'Client id')),
+  deleteClient
+);
 
 module.exports = router;

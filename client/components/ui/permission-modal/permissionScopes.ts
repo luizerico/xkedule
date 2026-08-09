@@ -1,28 +1,34 @@
 import type { PermissionLevel } from './types';
 
-/** Windows-style order: Full control → Modify → Read → Create → Delete */
+/** Domain actions, most-privileged first. ADMIN implies all others. */
 export const PERMISSION_LEVELS: PermissionLevel[] = [
   'ADMIN',
-  'WRITE',
-  'READ',
-  'CREATE',
-  'DELETE',
+  'VIEW',
+  'MANAGE',
+  'SCHEDULE',
+  'ASSOCIATE',
+  'REPORT',
+  'CHECK_IN',
 ];
 
 export const PERMISSION_LABELS: Record<PermissionLevel, string> = {
   ADMIN: 'Full control',
-  WRITE: 'Modify',
-  READ: 'Read',
-  CREATE: 'Create',
-  DELETE: 'Delete',
+  VIEW: 'View',
+  MANAGE: 'Manage',
+  SCHEDULE: 'Schedule',
+  ASSOCIATE: 'Associate',
+  REPORT: 'Reports',
+  CHECK_IN: 'Check-in / out',
 };
 
 export const emptyScopes = (): Record<PermissionLevel, boolean> => ({
   ADMIN: false,
-  WRITE: false,
-  READ: false,
-  CREATE: false,
-  DELETE: false,
+  VIEW: false,
+  MANAGE: false,
+  SCHEDULE: false,
+  ASSOCIATE: false,
+  REPORT: false,
+  CHECK_IN: false,
 });
 
 export function scopesToMap(scopes: string[]): Record<PermissionLevel, boolean> {

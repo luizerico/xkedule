@@ -27,9 +27,9 @@ router.patch('/:id', validate(updateCompanyBody), updateCompany);
 router.get('/:id/members', validate(paramObjectId('id', 'Company id')), listMembers);
 router.post('/:id/members', validate(addCompanyMemberBody), addMember);
 router.delete(
-  '/:id/members/:membershipId',
+  '/:id/members/:staffId',
   validate(paramObjectId('id', 'Company id')),
-  validate(paramObjectId('membershipId', 'Membership id')),
+  validate(paramObjectId('staffId', 'Staff id')),
   removeMember
 );
 

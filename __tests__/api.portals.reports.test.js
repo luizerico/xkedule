@@ -14,20 +14,41 @@ const {
   createTestApp,
   seedUnprivilegedUser,
 } = require('./helpers/apiTestUtils');
-const Company = require('../api/models/Company');
-const Membership = require('../api/models/Membership');
-const MaidProfile = require('../api/models/MaidProfile');
-const ClientProfile = require('../api/models/ClientProfile');
-const Locality = require('../api/models/Locality');
+const Company = require('../api/models/assets/Company');
+const Staff = require('../api/models/assets/Staff');
+const Maid = require('../api/models/assets/Maid');
+const Client = require('../api/models/assets/Client');
+const Locality = require('../api/models/assets/Locality');
 const RatePeriod = require('../api/models/RatePeriod');
 const Visit = require('../api/models/Visit');
+const Permission = require('../api/models/Permission');
 const User = require('../api/models/User');
 const bcrypt = require('bcryptjs');
+
+const STAFF_ACTIONS = ['VIEW', 'MANAGE', 'SCHEDULE', 'ASSOCIATE', 'REPORT', 'CHECK_IN'];
+const PROFILE_MODEL = { STAFF: Staff, MAID: Maid, CLIENT: Client };
 
 async function login(app, username, password) {
   const res = await request(app).post('/api/auth/login').send({ username, password });
   expect(res.status).toBe(200);
   return res.body.token;
+}
+
+function auditFields(userId) {
+  return { ownerId: userId, createdBy: userId, updatedBy: userId };
+}
+
+async function grantCompanyPermissions(userId, companyId) {
+  for (const permission of STAFF_ACTIONS) {
+    await Permission.create({
+      principalType: 'USER',
+      principalId: userId,
+      resourceType: 'COMPANY',
+      resourceId: companyId,
+      target: String(companyId),
+      permission,
+    });
+  }
 }
 
 async function seedCompanyUser({
@@ -46,19 +67,32 @@ async function seedCompanyUser({
     isVerified: true,
     displayName: displayName || username,
   });
-  const membership = await Membership.create({
-    userId: user._id,
+  const Model = PROFILE_MODEL[role] || Staff;
+  const profile = await Model.create({
     companyId: company._id,
-    role,
+    userId: user._id,
+    name: displayName || username,
+    active: true,
+    ...auditFields(user._id),
   });
-  return { user, membership, password };
+  if (role === 'STAFF') {
+    await grantCompanyPermissions(user._id, company._id);
+  }
+  return { user, profile, password };
 }
 
 async function seedPortalFixture() {
+  const staffSeed = await User.create({
+    username: 'portal_owner',
+    email: 'portal_owner@example.com',
+    password: await bcrypt.hash('Password123!', 10),
+    isVerified: true,
+  });
   const company = await Company.create({
     name: 'Portal Co',
     status: 'ACTIVE',
     timezone: 'UTC',
+    ...auditFields(staffSeed._id),
   });
 
   const staff = await seedCompanyUser({
@@ -72,49 +106,40 @@ async function seedPortalFixture() {
     email: 'portal_maid@example.com',
     role: 'MAID',
     company,
+    displayName: 'Maria',
   });
   const clientUser = await seedCompanyUser({
     username: 'portal_client',
     email: 'portal_client@example.com',
     role: 'CLIENT',
     company,
+    displayName: 'Acme Home',
   });
   const otherClient = await seedCompanyUser({
     username: 'other_client',
     email: 'other_client@example.com',
     role: 'CLIENT',
     company,
+    displayName: 'Other Home',
   });
 
-  const maid = await MaidProfile.create({
-    companyId: company._id,
-    userId: maidUser.user._id,
-    displayName: 'Maria',
-    active: true,
-  });
-  const client = await ClientProfile.create({
-    companyId: company._id,
-    userId: clientUser.user._id,
-    displayName: 'Acme Home',
-    active: true,
-  });
-  const otherClientProfile = await ClientProfile.create({
-    companyId: company._id,
-    userId: otherClient.user._id,
-    displayName: 'Other Home',
-    active: true,
-  });
+  const maid = maidUser.profile;
+  const client = clientUser.profile;
+  const otherClientProfile = otherClient.profile;
+
   const locality = await Locality.create({
     companyId: company._id,
     clientId: client._id,
-    label: 'Main',
+    name: 'Main',
     address: '1 Main St',
+    ...auditFields(staff.user._id),
   });
   await Locality.create({
     companyId: company._id,
     clientId: otherClientProfile._id,
-    label: 'Other Site',
+    name: 'Other Site',
     address: '9 Other St',
+    ...auditFields(staff.user._id),
   });
   await RatePeriod.create({
     companyId: company._id,
@@ -166,7 +191,7 @@ describe('Portals + hours report', () => {
     expect(res.body.items[0].label).toBe('Main');
   });
 
-  it('denies maid from listing localities', async () => {
+  it('scopes maid to an empty locality list (no view/manage permission)', async () => {
     const fx = await seedPortalFixture();
     const token = await login(app, fx.maidUser.user.username, fx.maidUser.password);
 
@@ -174,7 +199,8 @@ describe('Portals + hours report', () => {
       .get('/api/localities')
       .set('Authorization', `Bearer ${token}`);
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(0);
   });
 
   it('aggregates hours × rate for staff and denies others', async () => {
@@ -183,7 +209,7 @@ describe('Portals + hours report', () => {
 
     await Visit.create({
       companyId: fx.company._id,
-      maidId: fx.maid._id,
+      maidIds: [fx.maid._id],
       clientId: fx.client._id,
       localityId: fx.locality._id,
       scheduledStart: new Date('2026-08-10T10:00:00.000Z'),
@@ -191,6 +217,7 @@ describe('Portals + hours report', () => {
       actualStart: new Date('2026-08-10T10:00:00.000Z'),
       actualEnd: new Date('2026-08-10T12:00:00.000Z'),
       status: 'COMPLETED',
+      ...auditFields(fx.staff.user._id),
     });
 
     const ok = await request(app)
@@ -248,7 +275,7 @@ describe('Portals + hours report', () => {
 
     await Visit.create({
       companyId: fx.company._id,
-      maidId: fx.maid._id,
+      maidIds: [fx.maid._id],
       clientId: fx.client._id,
       localityId: fx.locality._id,
       scheduledStart: new Date('2026-08-11T09:00:00.000Z'),
@@ -256,6 +283,7 @@ describe('Portals + hours report', () => {
       actualStart: new Date('2026-08-11T09:00:00.000Z'),
       actualEnd: new Date('2026-08-11T10:00:00.000Z'),
       status: 'COMPLETED',
+      ...auditFields(fx.staff.user._id),
     });
 
     const res = await request(app)

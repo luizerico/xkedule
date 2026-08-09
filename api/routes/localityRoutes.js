@@ -7,9 +7,8 @@ const {
   updateLocality,
   deleteLocality,
 } = require('../controllers/localityController');
-const { protect } = require('../middleware/authMiddleware');
-const { requireCompany, requireCompanyRole } = require('../middleware/companyContext');
-const { STAFF_ROLES } = require('../constants/companyRoles');
+const { protect, authorize } = require('../middleware/authMiddleware');
+const { requireCompany } = require('../middleware/companyContext');
 const { validate } = require('../middleware/validate');
 const {
   createLocalityBody,
@@ -20,25 +19,15 @@ const {
 router.use(protect);
 router.use(requireCompany({ allowAdminOverride: true }));
 
-// Staff manage all; clients may list/view their own localities (scoped in controller).
-router.get('/', requireCompanyRole(...STAFF_ROLES, 'CLIENT'), listLocalities);
-router.get(
-  '/:id',
-  requireCompanyRole(...STAFF_ROLES, 'CLIENT'),
-  validate(paramObjectId('id', 'Locality id')),
-  getLocality
-);
+// Anyone with company context can list/view (controller scopes clients to their own localities).
+router.get('/', listLocalities);
+router.get('/:id', validate(paramObjectId('id', 'Locality id')), getLocality);
 
-router.post('/', requireCompanyRole(...STAFF_ROLES), validate(createLocalityBody), createLocality);
-router.patch(
-  '/:id',
-  requireCompanyRole(...STAFF_ROLES),
-  validate(updateLocalityBody),
-  updateLocality
-);
+router.post('/', authorize('COMPANY:MANAGE', { allowAnyInstance: true }), validate(createLocalityBody), createLocality);
+router.patch('/:id', authorize('COMPANY:MANAGE', { allowAnyInstance: true }), validate(updateLocalityBody), updateLocality);
 router.delete(
   '/:id',
-  requireCompanyRole(...STAFF_ROLES),
+  authorize('COMPANY:MANAGE', { allowAnyInstance: true }),
   validate(paramObjectId('id', 'Locality id')),
   deleteLocality
 );

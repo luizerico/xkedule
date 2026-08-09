@@ -1,6 +1,6 @@
-const MaidProfile = require('../models/MaidProfile');
+const Maid = require('../models/assets/Maid');
 const RatePeriod = require('../models/RatePeriod');
-const Membership = require('../models/Membership');
+const User = require('../models/User');
 const { sendError, sendServerError, ERROR_CODES } = require('../utils/httpErrors');
 const {
   parseListQuery,
@@ -10,9 +10,15 @@ const {
   escapeRegex,
 } = require('../utils/listQuery');
 const { assertSameCompany } = require('../middleware/companyContext');
+const { recordAction } = require('../services/actionLogService');
 
-const MAID_SORT_FIELDS = new Set(['displayName', 'active', 'createdAt', 'updatedAt']);
+const MAID_SORT_FIELDS = new Set(['name', 'active', 'createdAt', 'updatedAt']);
 const RATE_SORT_FIELDS = new Set(['effectiveFrom', 'hourlyRate', 'createdAt']);
+
+/** Back-compat: some clients still send/sort by the old `displayName` field name. */
+function normalizeSortField(value) {
+  return value === 'displayName' ? 'name' : value;
+}
 
 function presentMaid(maid) {
   const doc = typeof maid.toObject === 'function' ? maid.toObject() : maid;
@@ -20,7 +26,8 @@ function presentMaid(maid) {
     _id: doc._id,
     companyId: doc.companyId,
     userId: doc.userId,
-    displayName: doc.displayName,
+    name: doc.name,
+    displayName: doc.name,
     active: doc.active,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
@@ -43,37 +50,58 @@ function presentRate(rate) {
 }
 
 async function findMaidInCompany(maidId, companyId) {
-  const maid = await MaidProfile.findById(maidId);
+  const maid = await Maid.findById(maidId);
   if (!maid || !assertSameCompany(maid.companyId, companyId)) {
     return null;
   }
   return maid;
 }
 
+function logMaidAction(req, action, maid, meta = {}) {
+  return recordAction({
+    method: req.method,
+    path: req.originalUrl || req.path,
+    action,
+    statusCode: 200,
+    username: req.user?.username,
+    userId: req.user?._id,
+    resourceType: 'MAID',
+    resourceId: maid?._id,
+    success: true,
+    ipAddress: req.ip,
+    userAgent: req.get?.('user-agent'),
+    meta: {
+      companyId: String(req.companyId || ''),
+      ...meta,
+    },
+  });
+}
+
 exports.listMaids = async (req, res) => {
   try {
     const { page: rawPage, limit, sortField, sortOrder, orderLabel } = parseListQuery(
-      req.query,
+      { ...req.query, sort: normalizeSortField(req.query.sort) },
       MAID_SORT_FIELDS,
-      'displayName'
+      'name'
     );
 
     const filter = { companyId: req.companyId };
-    const qOr = textSearchOr(['displayName'], req.query.q);
+    const qOr = textSearchOr(['name'], req.query.q);
     if (qOr) filter.$or = qOr;
     if (req.query.active === 'true' || req.query.active === 'false') {
       filter.active = req.query.active === 'true';
     }
-    if (req.query.displayName) {
-      filter.displayName = {
-        $regex: escapeRegex(String(req.query.displayName).trim()),
+    const nameQuery = req.query.name || req.query.displayName;
+    if (nameQuery) {
+      filter.name = {
+        $regex: escapeRegex(String(nameQuery).trim()),
         $options: 'i',
       };
     }
 
-    const total = await MaidProfile.countDocuments(filter);
+    const total = await Maid.countDocuments(filter);
     const { page, skip } = clampPage(rawPage, total, limit);
-    const items = await MaidProfile.find(filter)
+    const items = await Maid.find(filter)
       .sort({ [sortField]: sortOrder, _id: sortOrder })
       .skip(skip)
       .limit(limit)
@@ -111,23 +139,29 @@ exports.getMaid = async (req, res) => {
 
 exports.createMaid = async (req, res) => {
   try {
-    const { displayName, userId, active } = req.validated;
+    const { name, userId, active } = req.validated;
 
     if (userId) {
-      const membership = await Membership.findOne({ userId, companyId: req.companyId });
-      if (!membership) {
-        return sendError(res, 400, 'Linked user must be a member of this company.', {
-          code: 'VALIDATION',
-        });
+      const user = await User.findById(userId).select('_id').lean();
+      if (!user) {
+        return sendError(res, 400, 'Linked user was not found.', { code: 'VALIDATION' });
       }
     }
 
-    const maid = await MaidProfile.create({
+    const maid = await Maid.create({
       companyId: req.companyId,
-      displayName,
+      name,
       userId: userId || null,
       active: active !== false,
+      ownerId: req.user._id,
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
     });
+
+    await logMaidAction(req, 'maid.create', maid, { name: maid.name, linkedUserId: userId ? String(userId) : null });
+    if (userId) {
+      await logMaidAction(req, 'maid.link_user', maid, { userId: String(userId) });
+    }
 
     res.status(201).json({ maid: presentMaid(maid) });
   } catch (error) {
@@ -145,24 +179,33 @@ exports.updateMaid = async (req, res) => {
       return sendError(res, 404, 'Maid not found.', ERROR_CODES.NOT_FOUND);
     }
 
+    const previousUserId = maid.userId ? String(maid.userId) : null;
+
     if ('userId' in req.validated && req.validated.userId) {
-      const membership = await Membership.findOne({
-        userId: req.validated.userId,
-        companyId: req.companyId,
-      });
-      if (!membership) {
-        return sendError(res, 400, 'Linked user must be a member of this company.', {
-          code: 'VALIDATION',
-        });
+      const user = await User.findById(req.validated.userId).select('_id').lean();
+      if (!user) {
+        return sendError(res, 400, 'Linked user was not found.', { code: 'VALIDATION' });
       }
     }
 
-    for (const key of ['displayName', 'active', 'userId']) {
+    for (const key of ['name', 'active', 'userId']) {
       if (Object.prototype.hasOwnProperty.call(req.validated, key)) {
         maid[key] = req.validated[key];
       }
     }
+    maid.updatedBy = req.user._id;
     await maid.save();
+
+    await logMaidAction(req, 'maid.update', maid, {});
+
+    const nextUserId = maid.userId ? String(maid.userId) : null;
+    if ('userId' in req.validated && nextUserId !== previousUserId) {
+      if (nextUserId) {
+        await logMaidAction(req, 'maid.link_user', maid, { userId: nextUserId });
+      } else {
+        await logMaidAction(req, 'maid.unlink_user', maid, { previousUserId });
+      }
+    }
 
     res.status(200).json({ maid: presentMaid(maid) });
   } catch (error) {
@@ -180,7 +223,8 @@ exports.deleteMaid = async (req, res) => {
       return sendError(res, 404, 'Maid not found.', ERROR_CODES.NOT_FOUND);
     }
     await RatePeriod.deleteMany({ maidId: maid._id, companyId: req.companyId });
-    await MaidProfile.deleteOne({ _id: maid._id });
+    await Maid.deleteOne({ _id: maid._id });
+    await logMaidAction(req, 'maid.delete', maid, {});
     res.status(200).json({ message: 'Maid deleted.', id: maid._id });
   } catch (error) {
     return sendServerError(res, error, 'Error deleting maid.');
@@ -250,6 +294,12 @@ exports.createRate = async (req, res) => {
       effectiveTo,
     });
 
+    await logMaidAction(req, 'maid.rate_create', maid, {
+      rateId: String(rate._id),
+      hourlyRate: rate.hourlyRate,
+      currency: rate.currency,
+    });
+
     res.status(201).json({ rate: presentRate(rate) });
   } catch (error) {
     return sendServerError(res, error, 'Error creating rate.');
@@ -282,6 +332,7 @@ exports.updateRate = async (req, res) => {
     }
 
     await rate.save();
+    await logMaidAction(req, 'maid.rate_update', maid, { rateId: String(rate._id) });
     res.status(200).json({ rate: presentRate(rate) });
   } catch (error) {
     return sendServerError(res, error, 'Error updating rate.');
@@ -304,6 +355,7 @@ exports.deleteRate = async (req, res) => {
       return sendError(res, 404, 'Rate not found.', ERROR_CODES.NOT_FOUND);
     }
 
+    await logMaidAction(req, 'maid.rate_delete', maid, { rateId: String(rate._id) });
     res.status(200).json({ message: 'Rate deleted.', id: rate._id });
   } catch (error) {
     return sendServerError(res, error, 'Error deleting rate.');

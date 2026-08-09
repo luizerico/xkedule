@@ -227,6 +227,14 @@ exports.loginUser = async (req, res) => {
       });
     }
 
+    if (user.isLocked) {
+      req.actionLogContext = { userId: user._id, username: user.username };
+      return res.status(403).json({
+        message: 'This account has been locked by an administrator.',
+        code: 'ACCOUNT_LOCKED',
+      });
+    }
+
     return issueSessionResponse(req, res, user);
   } catch (err) {
     return sendServerError(res, err, 'Server error during login.');
@@ -297,6 +305,9 @@ exports.googleAuthCallback = async (req, res) => {
       });
     }
 
+    if (user.isLocked) {
+      return res.redirect(`${clientUrl}/login?reason=ACCOUNT_LOCKED`);
+    }
     if (!user.isVerified) {
       return res.redirect(`${clientUrl}/login?reason=NOT_VERIFIED`);
     }
@@ -406,8 +417,8 @@ exports.getCurrentUser = async (req, res) => {
   try {
     const fresh = await User.findById(req.user._id).select(USER_PUBLIC_EXCLUDE);
     const withGroups = await attachUserGroups(fresh || req.user);
-    const { resolveUserMembership } = require('../middleware/companyContext');
-    const resolved = await resolveUserMembership(req.user._id);
+    const { resolveUserCompanyContext } = require('../middleware/companyContext');
+    const resolved = await resolveUserCompanyContext(req.user._id);
 
     res.status(200).json({
       user: {
@@ -417,15 +428,17 @@ exports.getCurrentUser = async (req, res) => {
         displayName: withGroups.displayName || '',
         roleId: withGroups.roleId,
         isVerified: withGroups.isVerified,
+        isLocked: Boolean(withGroups.isLocked),
         lastLoginAt: withGroups.lastLoginAt || null,
         googleId: withGroups.googleId || null,
         groups: withGroups.groups || [],
       },
-      membership: resolved
+      profileKind: resolved?.profileKind || null,
+      profile: resolved?.profile
         ? {
-            id: resolved.membership._id,
-            role: resolved.membership.role,
-            companyId: resolved.membership.companyId,
+            id: resolved.profile._id,
+            name: resolved.profile.name,
+            companyId: resolved.profile.companyId,
           }
         : null,
       company: resolved
@@ -434,6 +447,14 @@ exports.getCurrentUser = async (req, res) => {
             name: resolved.company.name,
             status: resolved.company.status,
             timezone: resolved.company.timezone,
+          }
+        : null,
+      // Legacy shape for older clients — role maps from profile kind.
+      membership: resolved
+        ? {
+            id: resolved.profile._id,
+            role: resolved.profileKind,
+            companyId: resolved.company._id,
           }
         : null,
       session: req.session
@@ -527,14 +548,15 @@ exports.adminChangeUserPassword = async (req, res) => {
 
 exports.listSessions = async (req, res) => {
   try {
-    const canManage = await userHasPermission(req.user, 'USER:READ');
-    const scopeUserId = canManage ? null : req.user._id;
+    const { userIsAdminGroupMember } = require('../services/rbacService');
+    const isAdmin = await userIsAdminGroupMember(req.user);
+    const scopeUserId = isAdmin ? null : req.user._id;
     const result = await querySessions(req.query, { userId: scopeUserId });
 
     res.status(200).json({
       ...result,
       sessions: result.items,
-      scope: canManage ? 'all' : 'self',
+      scope: isAdmin ? 'all' : 'self',
     });
   } catch (err) {
     if (err?.name === 'ValidationError' || err?.status === 400) {
@@ -555,10 +577,11 @@ exports.disconnectSession = async (req, res) => {
     }
 
     const isOwn = String(session.userId) === String(req.user._id);
-    const canManage = await userHasPermission(req.user, 'USER:WRITE');
+    const { userIsAdminGroupMember } = require('../services/rbacService');
+    const isAdmin = await userIsAdminGroupMember(req.user);
 
-    if (!isOwn && !canManage) {
-      return sendError(res, 403, 'Forbidden: you can only disconnect your own sessions.', {
+    if (!isOwn && !isAdmin) {
+      return sendError(res, 403, 'Forbidden: only admins can disconnect other users\' sessions.', {
         code: 'FORBIDDEN',
       });
     }

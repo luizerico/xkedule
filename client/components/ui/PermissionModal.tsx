@@ -16,7 +16,7 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
   isOpen,
   onClose,
   onApplied,
-  initialResourceType = 'SURVEY',
+  initialResourceType = 'COMPANY',
   initialResourceId = null,
   initialAllObjects = false,
   initialPrincipalType = null,
@@ -52,9 +52,9 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
     <Modal isOpen={isOpen} onClose={onClose} title="Asset permissions" size="xl">
       <form onSubmit={editor.handleApply} className="space-y-4">
         <p className="text-xs text-[var(--muted)]">
-          Permissions apply only to asset subclasses (documents, dashboards, datasets, surveys).
-          Users and groups are not assets — they appear only as who receives access. Survey answers
-          inherit survey read access; results are admin-only.
+          Permissions apply only to domain asset subclasses (Company, Client, Staff, Maid,
+          Locality). Users and groups are not assets — they appear only as who receives access.
+          Grant VIEW/MANAGE/SCHEDULE/ASSOCIATE/REPORT/CHECK_IN, or ADMIN for full control.
         </p>
 
         <div className="grid gap-3 sm:grid-cols-2">

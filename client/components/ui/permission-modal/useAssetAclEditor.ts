@@ -258,13 +258,13 @@ export function useAssetAclEditor({
           principalType: principal.principalType,
           principalId: principal.id,
           principalName: principal.label,
-          scopes: ['READ'],
+          scopes: ['VIEW'],
         },
       ];
     }
     setEntries(nextEntries);
     setSelectedPrincipalKey(key);
-    setPermissionMap(scopesToMap(existing?.scopes || ['READ']));
+    setPermissionMap(scopesToMap(existing?.scopes || ['VIEW']));
     setAddMode(null);
     setSharedError(null);
   };
@@ -292,10 +292,12 @@ export function useAssetAclEditor({
       if (level === 'ADMIN' && next.ADMIN) {
         return {
           ADMIN: true,
-          WRITE: true,
-          READ: true,
-          CREATE: true,
-          DELETE: true,
+          VIEW: true,
+          MANAGE: true,
+          SCHEDULE: true,
+          ASSOCIATE: true,
+          REPORT: true,
+          CHECK_IN: true,
         };
       }
       return next;

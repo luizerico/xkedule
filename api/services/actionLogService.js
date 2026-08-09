@@ -27,8 +27,13 @@ const RESOURCE_ALIASES = {
   auth: 'AUTH',
   users: 'USER',
   groups: 'GROUP',
-  assets: 'ASSET',
-  surveys: 'SURVEY',
+  companies: 'COMPANY',
+  clients: 'CLIENT',
+  staff: 'STAFF',
+  maids: 'MAID',
+  localities: 'LOCALITY',
+  visits: 'VISIT',
+  notifications: 'NOTIFICATION',
   permissions: 'PERMISSION',
   logs: 'LOG',
 };
@@ -85,7 +90,12 @@ function deriveResource(path) {
     resourceId = parts[1];
   } else if (parts[1] && parts[2] && looksLikeObjectId(parts[2])) {
     resourceId = parts[2];
-  } else if (parts[1] && !['members', 'permissions', 'password', 'sessions', 'responses'].includes(parts[1])) {
+  } else if (
+    parts[1] &&
+    !['members', 'permissions', 'password', 'sessions', 'rates', 'check-in', 'check-out', 'cancel'].includes(
+      parts[1]
+    )
+  ) {
     resourceId = parts[1];
   }
 
@@ -110,8 +120,8 @@ function deriveAction(method, path) {
   }
 
   if (parts.includes('members')) {
-    if (upperMethod === 'POST') return 'group.member_add';
-    if (upperMethod === 'DELETE') return 'group.member_remove';
+    if (upperMethod === 'POST') return root === 'companies' ? 'company.associate_staff' : 'group.member_add';
+    if (upperMethod === 'DELETE') return root === 'companies' ? 'company.unlink_staff' : 'group.member_remove';
   }
   if (parts.includes('permissions')) {
     if (upperMethod === 'POST' || upperMethod === 'PUT') return 'permission.set';
@@ -120,8 +130,13 @@ function deriveAction(method, path) {
   if (parts.includes('password') && upperMethod === 'POST') {
     return 'user.password_change';
   }
-  if (parts.includes('responses') && upperMethod === 'POST') {
-    return 'survey.response_submit';
+  if (root === 'visits' && leaf === 'check-in') return 'visit.check_in';
+  if (root === 'visits' && leaf === 'check-out') return 'visit.check_out';
+  if (root === 'visits' && leaf === 'cancel') return 'visit.cancel';
+  if (root === 'maids' && parts.includes('rates')) {
+    if (upperMethod === 'POST') return 'maid.rate_create';
+    if (upperMethod === 'PATCH' || upperMethod === 'PUT') return 'maid.rate_update';
+    if (upperMethod === 'DELETE') return 'maid.rate_delete';
   }
 
   const verb =

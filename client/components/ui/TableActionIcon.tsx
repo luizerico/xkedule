@@ -10,6 +10,8 @@ export type TableActionIconName =
   | 'password'
   | 'verify'
   | 'unverify'
+  | 'lock'
+  | 'unlock'
   | 'members'
   | 'disconnect'
   | 'answer'
@@ -79,6 +81,20 @@ export function TableActionIcon({ name }: { name: TableActionIconName }) {
         <Svg>
           <path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" />
           <path d="M9.5 9.5l5 5M14.5 9.5l-5 5" />
+        </Svg>
+      );
+    case 'lock':
+      return (
+        <Svg>
+          <rect x="5" y="11" width="14" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </Svg>
+      );
+    case 'unlock':
+      return (
+        <Svg>
+          <rect x="5" y="11" width="14" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 7.5-1.5" />
         </Svg>
       );
     case 'members':

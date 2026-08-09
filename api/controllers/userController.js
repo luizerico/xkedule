@@ -13,7 +13,14 @@ const {
   escapeRegex,
 } = require('../utils/listQuery');
 
-const USER_SORT_FIELDS = new Set(['username', 'email', 'createdAt', 'lastLoginAt', 'isVerified']);
+const USER_SORT_FIELDS = new Set([
+  'username',
+  'email',
+  'createdAt',
+  'lastLoginAt',
+  'isVerified',
+  'isLocked',
+]);
 
 exports.getAllUsers = async (req, res) => {
   try {
@@ -36,6 +43,9 @@ exports.getAllUsers = async (req, res) => {
 
     if (req.query.isVerified === 'true' || req.query.isVerified === 'false') {
       filter.isVerified = req.query.isVerified === 'true';
+    }
+    if (req.query.isLocked === 'true' || req.query.isLocked === 'false') {
+      filter.isLocked = req.query.isLocked === 'true';
     }
 
     const groupId = typeof req.query.groupId === 'string' ? req.query.groupId.trim() : '';
@@ -131,18 +141,18 @@ exports.createUser = async (req, res) => {
   }
 };
 
-const USER_UPDATE_ALLOWED = ['username', 'email', 'isVerified'];
+const USER_UPDATE_ALLOWED = ['username', 'email', 'isVerified', 'isLocked'];
 
 exports.updateUser = async (req, res) => {
   try {
     const updates = {};
     for (const key of USER_UPDATE_ALLOWED) {
       if (!Object.prototype.hasOwnProperty.call(req.body, key)) continue;
-      if (key === 'isVerified') {
-        if (typeof req.body.isVerified !== 'boolean') {
-          return res.status(400).json({ message: 'isVerified must be a boolean.' });
+      if (key === 'isVerified' || key === 'isLocked') {
+        if (typeof req.body[key] !== 'boolean') {
+          return res.status(400).json({ message: `${key} must be a boolean.` });
         }
-        updates.isVerified = req.body.isVerified;
+        updates[key] = req.body[key];
         continue;
       }
       updates[key] = req.body[key];
@@ -170,8 +180,38 @@ exports.updateUser = async (req, res) => {
       return sendError(res, 404, 'User not found.', ERROR_CODES.NOT_FOUND);
     }
 
-    if (updates.isVerified === false) {
-      await revokeAllUserSessions(user._id, 'verification_revoked');
+    if (updates.isVerified === false || updates.isLocked === true) {
+      const { recordAction } = require('../services/actionLogService');
+      await revokeAllUserSessions(
+        user._id,
+        updates.isLocked ? 'account_locked' : 'verification_revoked'
+      );
+      await recordAction({
+        method: req.method,
+        path: req.originalUrl || req.path,
+        action: updates.isLocked ? 'user.lock' : updates.isVerified === false ? 'user.unverify' : 'user.update',
+        statusCode: 200,
+        username: req.user?.username,
+        userId: req.user?._id,
+        resourceType: 'USER',
+        resourceId: user._id,
+        success: true,
+        meta: updates,
+      });
+    } else if (updates.isLocked === false) {
+      const { recordAction } = require('../services/actionLogService');
+      await recordAction({
+        method: req.method,
+        path: req.originalUrl || req.path,
+        action: 'user.unlock',
+        statusCode: 200,
+        username: req.user?.username,
+        userId: req.user?._id,
+        resourceType: 'USER',
+        resourceId: user._id,
+        success: true,
+        meta: updates,
+      });
     }
 
     const withGroups = await attachUserGroups(user);

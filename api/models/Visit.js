@@ -10,15 +10,28 @@ const visitSchema = new Schema(
       required: true,
       index: true,
     },
-    maidId: {
+    maidIds: {
+      type: [
+        {
+          type: Schema.Types.ObjectId,
+          ref: 'Maid',
+        },
+      ],
+      validate: {
+        validator(v) {
+          return Array.isArray(v) && v.length > 0;
+        },
+        message: 'At least one maid is required.',
+      },
+    },
+    teamGroupId: {
       type: Schema.Types.ObjectId,
-      ref: 'MaidProfile',
-      required: true,
-      index: true,
+      ref: 'Group',
+      default: null,
     },
     clientId: {
       type: Schema.Types.ObjectId,
-      ref: 'ClientProfile',
+      ref: 'Client',
       required: true,
       index: true,
     },
@@ -44,7 +57,7 @@ const visitSchema = new Schema(
 );
 
 visitSchema.index({ companyId: 1, scheduledStart: 1 });
-visitSchema.index({ companyId: 1, maidId: 1, scheduledStart: 1 });
+visitSchema.index({ companyId: 1, maidIds: 1, scheduledStart: 1 });
 visitSchema.index({ companyId: 1, clientId: 1, scheduledStart: 1 });
 visitSchema.index({ companyId: 1, status: 1, scheduledStart: 1 });
 

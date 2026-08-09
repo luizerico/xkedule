@@ -1,4 +1,11 @@
-export type PermissionLevel = 'ADMIN' | 'WRITE' | 'READ' | 'CREATE' | 'DELETE';
+export type PermissionLevel =
+  | 'ADMIN'
+  | 'VIEW'
+  | 'MANAGE'
+  | 'SCHEDULE'
+  | 'ASSOCIATE'
+  | 'REPORT'
+  | 'CHECK_IN';
 export type PrincipalType = 'USER' | 'GROUP';
 
 export interface CatalogObject {
@@ -16,7 +23,6 @@ export interface CatalogClass {
 
 export interface CatalogPrincipal {
   id: string;
-  name: string;
   label: string;
   principalType: PrincipalType;
 }

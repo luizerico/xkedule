@@ -1,19 +1,19 @@
 /**
  * Concrete Asset subclasses — each has its own collection.
- * SurveyResponse is storage-only and is not part of the RBAC registry.
  */
-const DocumentAsset = require('./Document');
-const DashboardAsset = require('./Dashboard');
-const DatasetAsset = require('./Dataset');
-const Survey = require('./Survey');
-const SurveyResponse = require('./SurveyResponse');
+const Company = require('./Company');
+const Client = require('./Client');
+const Staff = require('./Staff');
+const Maid = require('./Maid');
+const Locality = require('./Locality');
 const { ASSET_KINDS, ASSET_TYPE_LABELS, ASSET_DISCRIMINATORS } = require('../../constants/assetTypes');
 
 const KIND_MODELS = {
-  DOCUMENT: DocumentAsset,
-  DASHBOARD: DashboardAsset,
-  DATASET: DatasetAsset,
-  SURVEY: Survey,
+  COMPANY: Company,
+  CLIENT: Client,
+  STAFF: Staff,
+  MAID: Maid,
+  LOCALITY: Locality,
 };
 
 function modelForKind(kind) {
@@ -72,11 +72,11 @@ async function findAssets(filter = {}, options = {}) {
 }
 
 module.exports = {
-  DocumentAsset,
-  DashboardAsset,
-  DatasetAsset,
-  Survey,
-  SurveyResponse,
+  Company,
+  Client,
+  Staff,
+  Maid,
+  Locality,
   ASSET_KINDS,
   ASSET_TYPE_LABELS,
   ASSET_DISCRIMINATORS,

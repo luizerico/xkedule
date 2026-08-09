@@ -2,7 +2,6 @@ const express = require('express');
 const authRoutes = require('./routes/authRoutes');
 const groupRoutes = require('./routes/groupRoutes');
 const assetRoutes = require('./routes/assetRoutes');
-const surveyRoutes = require('./routes/surveyRoutes');
 const userRoutes = require('./routes/userRoutes');
 const actionLogRoutes = require('./routes/actionLogRoutes');
 const { actionLogMiddleware } = require('./middleware/actionLogMiddleware');
@@ -41,8 +40,8 @@ function createApp({ fallback } = {}) {
   app.use('/api/users', userRoutes);
   app.use('/api/groups', groupRoutes);
   app.use('/api/assets', assetRoutes);
-  app.use('/api/surveys', surveyRoutes);
   app.use('/api/permissions', require('./routes/permissionRoutes'));
+  app.use('/api/staff', require('./routes/staffRoutes'));
   app.use('/api/logs', actionLogRoutes);
   // Company hours report before the GraphQL reports proxy (same /api/reports prefix).
   app.use('/api/reports/hours', require('./routes/hoursReportRoutes'));

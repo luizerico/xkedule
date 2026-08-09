@@ -8,6 +8,20 @@ export default function HomePage() {
   const { isAdmin, isCompanyStaff, company, companyRole } = useAccess();
 
   const menuItems = [
+    ...(companyRole
+      ? [
+          {
+            href: '/visits',
+            title: 'Visits',
+            description: 'Weekly schedule and visit status updates.',
+          },
+          {
+            href: '/notifications',
+            title: 'Notifications',
+            description: 'In-app alerts for visit lifecycle events.',
+          },
+        ]
+      : []),
     ...(isCompanyStaff
       ? [
           {
@@ -57,7 +71,7 @@ export default function HomePage() {
         </h1>
         <p className="mt-3 max-w-2xl text-base text-[var(--muted)]">
           {company
-            ? `Signed in as ${companyRole || 'member'}. Manage company master data from the menu.`
+            ? `Signed in as ${companyRole || 'member'}. Schedule visits and review notifications from the menu.`
             : 'Use the menu to administer identities and policies, or join a company to manage maid scheduling.'}
         </p>
       </header>

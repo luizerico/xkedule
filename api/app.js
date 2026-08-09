@@ -49,6 +49,8 @@ function createApp({ fallback } = {}) {
   app.use('/api/maids', require('./routes/maidRoutes'));
   app.use('/api/clients', require('./routes/clientRoutes'));
   app.use('/api/localities', require('./routes/localityRoutes'));
+  app.use('/api/visits', require('./routes/visitRoutes'));
+  app.use('/api/notifications', require('./routes/notificationRoutes'));
 
   if (typeof fallback === 'function') {
     app.use(fallback);

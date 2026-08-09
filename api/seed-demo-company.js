@@ -156,6 +156,27 @@ async function seedDemoCompany() {
     });
   }
 
+  const Visit = require('./models/Visit');
+  const visitCount = await Visit.countDocuments({ companyId: company._id });
+  if (visitCount === 0) {
+    const start = new Date();
+    start.setDate(start.getDate() + ((1 + 7 - start.getDay()) % 7 || 7));
+    start.setHours(10, 0, 0, 0);
+    const end = new Date(start);
+    end.setHours(12, 0, 0, 0);
+    await Visit.create({
+      companyId: company._id,
+      maidId: maid._id,
+      clientId: client._id,
+      localityId: locality._id,
+      scheduledStart: start,
+      scheduledEnd: end,
+      status: 'SCHEDULED',
+      notes: 'Demo weekly clean',
+    });
+    console.log('Created demo visit for next Monday 10:00–12:00');
+  }
+
   console.log('Demo company seed complete.');
   console.log(`Company id: ${company._id}`);
   console.log(`OWNER login: ${DEMO.owner.username} / ${DEMO.owner.password}`);

@@ -12,6 +12,7 @@ const {
 } = require('./index');
 const { PERMISSION_RESOURCE_TYPES } = require('../constants/rbac');
 const { COMPANY_ROLES, COMPANY_STATUSES } = require('../constants/companyRoles');
+const { VISIT_STATUSES } = require('../constants/visitStatuses');
 
 const PERMISSION_SCOPES = ['READ', 'WRITE', 'CREATE', 'DELETE', 'ADMIN'];
 const ASSET_KINDS = ['DOCUMENT', 'DASHBOARD', 'DATASET'];
@@ -424,6 +425,94 @@ function updateRateBody(req) {
   return updates;
 }
 
+/** Visits: POST /api/visits */
+function createVisitBody(req) {
+  requireFields(req.body, ['maidId', 'clientId', 'localityId', 'scheduledStart', 'scheduledEnd'], {
+    message: 'maidId, clientId, localityId, scheduledStart, and scheduledEnd are required.',
+  });
+  const body = {
+    maidId: objectId(req.body.maidId, 'Maid id'),
+    clientId: objectId(req.body.clientId, 'Client id'),
+    localityId: objectId(req.body.localityId, 'Locality id'),
+    scheduledStart: parseDate(req.body.scheduledStart, 'scheduledStart'),
+    scheduledEnd: parseDate(req.body.scheduledEnd, 'scheduledEnd'),
+    notes: optionalString(req.body.notes, 'Notes', { maxLength: 2000 }),
+  };
+  if (!isBlank(req.body?.status)) {
+    body.status = oneOf(req.body.status, ['SCHEDULED', 'CONFIRMED'], 'status', {
+      normalize: (v) => String(v || '').toUpperCase(),
+    });
+  }
+  return body;
+}
+
+/** Visits: PATCH /api/visits/:id */
+function updateVisitBody(req) {
+  const updates = { id: objectId(req.params.id, 'Visit id') };
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'maidId')) {
+    updates.maidId = objectId(req.body.maidId, 'Maid id');
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'clientId')) {
+    updates.clientId = objectId(req.body.clientId, 'Client id');
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'localityId')) {
+    updates.localityId = objectId(req.body.localityId, 'Locality id');
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'scheduledStart')) {
+    updates.scheduledStart = parseDate(req.body.scheduledStart, 'scheduledStart');
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'scheduledEnd')) {
+    updates.scheduledEnd = parseDate(req.body.scheduledEnd, 'scheduledEnd');
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'notes')) {
+    updates.notes = optionalString(req.body.notes, 'Notes', { maxLength: 2000 });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status')) {
+    updates.status = oneOf(req.body.status, VISIT_STATUSES, 'status', {
+      normalize: (v) => String(v || '').toUpperCase(),
+    });
+  }
+  if (
+    !('maidId' in updates) &&
+    !('clientId' in updates) &&
+    !('localityId' in updates) &&
+    !('scheduledStart' in updates) &&
+    !('scheduledEnd' in updates) &&
+    !('notes' in updates) &&
+    !('status' in updates)
+  ) {
+    throw new ValidationError('No valid fields to update.');
+  }
+  return updates;
+}
+
+/** Visits: POST /api/visits/:id/check-in */
+function checkInVisitBody(req) {
+  const body = { id: objectId(req.params.id, 'Visit id') };
+  if (!isBlank(req.body?.actualStart)) {
+    body.actualStart = parseDate(req.body.actualStart, 'actualStart');
+  }
+  return body;
+}
+
+/** Visits: POST /api/visits/:id/check-out */
+function checkOutVisitBody(req) {
+  const body = { id: objectId(req.params.id, 'Visit id') };
+  if (!isBlank(req.body?.actualEnd)) {
+    body.actualEnd = parseDate(req.body.actualEnd, 'actualEnd');
+  }
+  return body;
+}
+
+/** Visits: POST /api/visits/:id/cancel */
+function cancelVisitBody(req) {
+  const body = { id: objectId(req.params.id, 'Visit id') };
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'notes')) {
+    body.notes = optionalString(req.body.notes, 'Notes', { maxLength: 2000 });
+  }
+  return body;
+}
+
 module.exports = {
   PERMISSION_SCOPES,
   ASSET_KINDS,
@@ -451,4 +540,9 @@ module.exports = {
   updateLocalityBody,
   createRateBody,
   updateRateBody,
+  createVisitBody,
+  updateVisitBody,
+  checkInVisitBody,
+  checkOutVisitBody,
+  cancelVisitBody,
 };

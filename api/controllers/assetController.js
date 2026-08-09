@@ -17,10 +17,11 @@ function auditFields(userId, existing) {
   };
 }
 
-const CREATE_KINDS = new Set(['DOCUMENT', 'DASHBOARD', 'DATASET']);
+/** Generic asset create is disabled — use dedicated domain APIs. */
+const CREATE_KINDS = new Set([]);
 
 /**
- * List assets the caller can READ across concrete collections.
+ * List assets the caller can VIEW across concrete collections.
  */
 exports.getAllAssets = async (req, res) => {
   try {
@@ -30,7 +31,7 @@ exports.getAllAssets = async (req, res) => {
       ? [String(req.query.kind).toUpperCase()]
       : null;
 
-    const kindsToCheck = kindFilter || ASSET_KINDS.filter((k) => CREATE_KINDS.has(k) || k === 'SURVEY');
+    const kindsToCheck = kindFilter || [...ASSET_KINDS];
     const batches = [];
 
     for (const kind of kindsToCheck) {
@@ -38,7 +39,7 @@ exports.getAllAssets = async (req, res) => {
       const Model = modelForKind(kind);
       if (!Model) continue;
 
-      const access = await listAccessibleResources(req.user, `${kind}:READ`);
+      const access = await listAccessibleResources(req.user, `${kind}:VIEW`);
       const filter = {};
       if (req.query.assetType) filter.assetType = req.query.assetType;
 
@@ -71,72 +72,27 @@ exports.getAllAssets = async (req, res) => {
 };
 
 exports.createAsset = async (req, res) => {
-  try {
-    const { name, description, kind } = req.validated || req.body;
-    const normalizedKind = String(kind || 'DOCUMENT').toUpperCase();
-
-    if (!CREATE_KINDS.has(normalizedKind) || !kindToDiscriminator(normalizedKind)) {
-      return sendError(res, 400, 'Invalid asset kind.', ERROR_CODES.VALIDATION);
-    }
-
-    const Model = modelForKind(normalizedKind);
-    const asset = await Model.create({
-      name,
-      description: description || '',
-      kind: normalizedKind,
-      assetType: kindToDiscriminator(normalizedKind),
-      ...auditFields(req.user._id),
-    });
-
-    res.status(201).json(asset);
-  } catch (error) {
-    return sendServerError(res, error, 'Error creating asset');
-  }
-};
-
-exports.getAssetById = async (req, res) => {
-  try {
-    const asset = req.asset || (await findAssetById(req.params.id));
-    if (!asset) {
-      return sendError(res, 404, 'Asset not found.', ERROR_CODES.NOT_FOUND);
-    }
-
-    await asset.populate([
-      { path: 'createdBy', select: 'username email' },
-      { path: 'updatedBy', select: 'username email' },
-      { path: 'ownerId', select: 'username email' },
-    ]);
-
-    res.status(200).json(asset);
-  } catch (error) {
-    return sendServerError(res, error, 'Error fetching asset');
-  }
+  return sendError(
+    res,
+    400,
+    'Use dedicated APIs (/companies, /clients, /staff, /maids, /localities) to create domain assets.',
+    ERROR_CODES.VALIDATION
+  );
 };
 
 exports.updateAsset = async (req, res) => {
   try {
-    const asset = req.asset || (await findAssetById(req.params.id));
+    const asset = await findAssetById(req.params.id);
     if (!asset) {
       return sendError(res, 404, 'Asset not found.', ERROR_CODES.NOT_FOUND);
     }
 
-    const { name, description, kind } = req.body;
+    const { name, description } = req.body;
     if (name !== undefined) asset.name = name;
     if (description !== undefined) asset.description = description;
-    if (kind !== undefined) {
-      const normalizedKind = String(kind).toUpperCase();
-      if (normalizedKind !== String(asset.kind).toUpperCase()) {
-        return sendError(
-          res,
-          400,
-          'Cannot change asset kind across collections. Create a new asset instead.',
-          ERROR_CODES.VALIDATION
-        );
-      }
-    }
-
-    asset.updatedBy = req.user._id;
+    Object.assign(asset, auditFields(req.user._id, true));
     await asset.save();
+
     res.status(200).json(asset);
   } catch (error) {
     return sendServerError(res, error, 'Error updating asset');
@@ -145,13 +101,28 @@ exports.updateAsset = async (req, res) => {
 
 exports.deleteAsset = async (req, res) => {
   try {
-    const asset = req.asset || (await findAssetById(req.params.id));
+    const asset = await findAssetById(req.params.id);
     if (!asset) {
       return sendError(res, 404, 'Asset not found.', ERROR_CODES.NOT_FOUND);
     }
     await asset.deleteOne();
-    res.status(200).json({ message: 'Asset deleted successfully.' });
+    res.status(200).json({ message: 'Asset deleted.', id: req.params.id });
   } catch (error) {
     return sendServerError(res, error, 'Error deleting asset');
   }
 };
+
+exports.getAssetById = async (req, res) => {
+  try {
+    const asset = await findAssetById(req.params.id);
+    if (!asset) {
+      return sendError(res, 404, 'Asset not found.', ERROR_CODES.NOT_FOUND);
+    }
+    res.status(200).json(asset);
+  } catch (error) {
+    return sendServerError(res, error, 'Error fetching asset');
+  }
+};
+
+module.exports.CREATE_KINDS = CREATE_KINDS;
+module.exports.kindToDiscriminator = kindToDiscriminator;

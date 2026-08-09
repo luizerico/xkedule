@@ -22,12 +22,15 @@ export function usePermissionCatalog(isOpen: boolean) {
 
     apiGet<{
       classes: CatalogClass[];
-      principals: { users: CatalogPrincipal[]; groups: CatalogPrincipal[] };
+      users: Array<Omit<CatalogPrincipal, 'principalType'>>;
+      groups: Array<Omit<CatalogPrincipal, 'principalType'>>;
     }>('/permissions/catalog')
       .then((catalog) => {
         setClasses(catalog.classes || []);
-        setUsers(catalog.principals?.users || []);
-        setGroups(catalog.principals?.groups || []);
+        setUsers((catalog.users || []).map((user) => ({ ...user, principalType: 'USER' as const })));
+        setGroups(
+          (catalog.groups || []).map((group) => ({ ...group, principalType: 'GROUP' as const }))
+        );
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : 'Failed to load catalog.');

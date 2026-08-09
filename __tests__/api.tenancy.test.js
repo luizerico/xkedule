@@ -14,17 +14,39 @@ const {
   seedAdminUser,
   seedUnprivilegedUser,
 } = require('./helpers/apiTestUtils');
-const Company = require('../api/models/Company');
-const Membership = require('../api/models/Membership');
-const ClientProfile = require('../api/models/ClientProfile');
-const Locality = require('../api/models/Locality');
+const Company = require('../api/models/assets/Company');
+const Staff = require('../api/models/assets/Staff');
+const Maid = require('../api/models/assets/Maid');
+const Client = require('../api/models/assets/Client');
+const Locality = require('../api/models/assets/Locality');
+const Permission = require('../api/models/Permission');
 const User = require('../api/models/User');
 const bcrypt = require('bcryptjs');
+
+const STAFF_ACTIONS = ['VIEW', 'MANAGE', 'SCHEDULE', 'ASSOCIATE', 'REPORT', 'CHECK_IN'];
+const PROFILE_MODEL = { STAFF: Staff, MAID: Maid, CLIENT: Client };
 
 async function login(app, username, password) {
   const res = await request(app).post('/api/auth/login').send({ username, password });
   expect(res.status).toBe(200);
   return res.body.token;
+}
+
+function auditFields(userId) {
+  return { ownerId: userId, createdBy: userId, updatedBy: userId };
+}
+
+async function grantCompanyPermissions(userId, companyId, actions = STAFF_ACTIONS) {
+  for (const permission of actions) {
+    await Permission.create({
+      principalType: 'USER',
+      principalId: userId,
+      resourceType: 'COMPANY',
+      resourceId: companyId,
+      target: String(companyId),
+      permission,
+    });
+  }
 }
 
 async function seedStaffUser({
@@ -46,13 +68,20 @@ async function seedStaffUser({
     name: companyName,
     status: 'ACTIVE',
     timezone: 'UTC',
+    ...auditFields(user._id),
   });
-  const membership = await Membership.create({
-    userId: user._id,
+  const Model = PROFILE_MODEL[role] || Staff;
+  const profile = await Model.create({
     companyId: company._id,
-    role,
+    userId: user._id,
+    name: username,
+    active: true,
+    ...auditFields(user._id),
   });
-  return { user, company, membership, password };
+  if (role === 'STAFF') {
+    await grantCompanyPermissions(user._id, company._id);
+  }
+  return { user, company, profile, password };
 }
 
 describe('Company tenancy + master data', () => {
@@ -71,14 +100,15 @@ describe('Company tenancy + master data', () => {
     await clearDatabase();
   });
 
-  it('enriches /auth/me with membership and company', async () => {
-    const { user, company, password } = await seedStaffUser({ role: 'OWNER' });
+  it('enriches /auth/me with profile and company', async () => {
+    const { user, company, password } = await seedStaffUser({ role: 'STAFF' });
     const token = await login(app, user.username, password);
 
     const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(200);
+    expect(res.body.profileKind).toBe('STAFF');
     expect(res.body.membership).toMatchObject({
-      role: 'OWNER',
+      role: 'STAFF',
       companyId: String(company._id),
     });
     expect(res.body.company).toMatchObject({
@@ -103,7 +133,7 @@ describe('Company tenancy + master data', () => {
   });
 
   it('denies non-admin from creating companies', async () => {
-    const { user, password } = await seedStaffUser({ role: 'OWNER' });
+    const { user, password } = await seedStaffUser({ role: 'STAFF' });
     const token = await login(app, user.username, password);
 
     const res = await request(app)
@@ -186,11 +216,11 @@ describe('Company tenancy + master data', () => {
     expect(alphaMaids.body.items[0].displayName).toBe('Alpha Maid');
   });
 
-  it('denies maid/client roles from staff CRUD', async () => {
-    const { company } = await seedStaffUser({
+  it('denies maid profiles from managing staff-only resources', async () => {
+    const owner = await seedStaffUser({
       username: 'owner1',
       email: 'owner1@example.com',
-      role: 'OWNER',
+      role: 'STAFF',
     });
 
     const hashed = await bcrypt.hash('Password123!', 10);
@@ -200,20 +230,23 @@ describe('Company tenancy + master data', () => {
       password: hashed,
       isVerified: true,
     });
-    await Membership.create({
+    await Maid.create({
+      companyId: owner.company._id,
       userId: maidUser._id,
-      companyId: company._id,
-      role: 'MAID',
+      name: 'maid_user',
+      active: true,
+      ...auditFields(owner.user._id),
     });
 
     const token = await login(app, 'maid_user', 'Password123!');
     const res = await request(app)
-      .get('/api/maids')
-      .set('Authorization', `Bearer ${token}`);
+      .post('/api/maids')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ displayName: 'Rogue maid' });
     expect(res.status).toBe(403);
   });
 
-  it('denies users without membership from domain routes', async () => {
+  it('denies users without a linked profile from domain routes', async () => {
     const { user, password } = await seedUnprivilegedUser();
     const token = await login(app, user.username, password);
 
@@ -224,11 +257,11 @@ describe('Company tenancy + master data', () => {
     expect(res.body.code).toBe('NO_COMPANY');
   });
 
-  it('allows staff to add members by email and enforces single membership', async () => {
+  it('allows staff to add members by email and enforces single staff link', async () => {
     const owner = await seedStaffUser({
       username: 'owner2',
       email: 'owner2@example.com',
-      role: 'OWNER',
+      role: 'STAFF',
       companyName: 'Gamma Co',
     });
     const other = await seedStaffUser({
@@ -248,14 +281,14 @@ describe('Company tenancy + master data', () => {
     const ok = await request(app)
       .post(`/api/companies/${owner.company._id}/members`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ email: free.user.email, role: 'STAFF' });
+      .send({ email: free.user.email });
     expect(ok.status).toBe(201);
-    expect(ok.body.membership.role).toBe('STAFF');
+    expect(ok.body.staff.kind).toBe('STAFF');
 
     const conflict = await request(app)
       .post(`/api/companies/${owner.company._id}/members`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ email: other.user.email, role: 'STAFF' });
+      .send({ email: other.user.email });
     expect(conflict.status).toBe(409);
   });
 
@@ -271,10 +304,11 @@ describe('Company tenancy + master data', () => {
       companyName: 'B1 Co',
     });
 
-    const alphaClient = await ClientProfile.create({
+    const alphaClient = await Client.create({
       companyId: alpha.company._id,
-      displayName: 'Secret Client',
+      name: 'Secret Client',
       active: true,
+      ...auditFields(alpha.user._id),
     });
 
     const betaToken = await login(app, beta.user.username, beta.password);
@@ -287,19 +321,21 @@ describe('Company tenancy + master data', () => {
   });
 
   it('cascades locality delete when client is deleted', async () => {
-    const { user, company, password } = await seedStaffUser({ role: 'OWNER' });
+    const { user, company, password } = await seedStaffUser({ role: 'STAFF' });
     const token = await login(app, user.username, password);
 
-    const client = await ClientProfile.create({
+    const client = await Client.create({
       companyId: company._id,
-      displayName: 'To Delete',
+      name: 'To Delete',
       active: true,
+      ...auditFields(user._id),
     });
     await Locality.create({
       companyId: company._id,
       clientId: client._id,
-      label: 'Site',
+      name: 'Site',
       address: 'x',
+      ...auditFields(user._id),
     });
 
     const res = await request(app)

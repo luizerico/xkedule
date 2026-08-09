@@ -94,6 +94,15 @@ const protect = async (req, res, next) => {
       );
     }
 
+    if (req.user.isLocked) {
+      return authError(
+        res,
+        403,
+        'ACCOUNT_LOCKED',
+        'This account has been locked by an administrator.'
+      );
+    }
+
     req.authToken = token;
     req.session = session;
     await touchSession(session);
@@ -105,7 +114,7 @@ const protect = async (req, res, next) => {
 };
 
 /**
- * @param {string} permission e.g. SURVEY:READ
+ * @param {string} permission e.g. COMPANY:VIEW
  * @param {{ param?: string, allowAnyInstance?: boolean, classWideOnly?: boolean, attachAccessible?: boolean }} options
  */
 const authorize = (permission, options = {}) => {

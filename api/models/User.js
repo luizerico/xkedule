@@ -24,6 +24,8 @@ const userSchema = new Schema(
      * or an admin sets isVerified. Google sign-in and admin create/bootstrap set true.
      */
     isVerified: { type: Boolean, default: false },
+    /** Admin lock — blocks login when true (independent of email verification). */
+    isLocked: { type: Boolean, default: false },
     /** Google subject id when the account is linked to Google. */
     googleId: { type: String, unique: true, sparse: true },
     lastLoginAt: { type: Date, default: null },

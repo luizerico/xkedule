@@ -1,17 +1,24 @@
 const Visit = require('../models/Visit');
-const MaidProfile = require('../models/MaidProfile');
-const ClientProfile = require('../models/ClientProfile');
-const Locality = require('../models/Locality');
+const Maid = require('../models/assets/Maid');
+const Client = require('../models/assets/Client');
+const Locality = require('../models/assets/Locality');
+const Group = require('../models/Group');
 const { sendError, sendServerError, ERROR_CODES } = require('../utils/httpErrors');
 const {
   parseListQuery,
   clampPage,
   paginatedResponse,
 } = require('../utils/listQuery');
-const { assertSameCompany } = require('../middleware/companyContext');
-const { STAFF_ROLES } = require('../constants/companyRoles');
+const {
+  assertSameCompany,
+  isStaffProfile,
+  isMaidProfile,
+  isClientProfile,
+} = require('../middleware/companyContext');
 const { canTransitionVisitStatus, TERMINAL_STATUSES } = require('../constants/visitStatuses');
 const { notifyVisitEvent } = require('../services/notificationService');
+const { recordAction } = require('../services/actionLogService');
+const { userHasPermission } = require('../services/rbacService');
 
 const VISIT_SORT_FIELDS = new Set([
   'scheduledStart',
@@ -21,21 +28,35 @@ const VISIT_SORT_FIELDS = new Set([
   'updatedAt',
 ]);
 
+const ACTIVE_SCHEDULE_STATUSES = ['SCHEDULED', 'CONFIRMED', 'IN_PROGRESS'];
+
+function presentMaid(doc) {
+  if (!doc) return null;
+  if (typeof doc === 'object' && doc._id) {
+    return {
+      _id: doc._id,
+      name: doc.name || doc.displayName || '',
+      displayName: doc.name || doc.displayName || '',
+      userId: doc.userId || null,
+    };
+  }
+  return null;
+}
+
 function presentVisit(visit) {
   const doc = typeof visit.toObject === 'function' ? visit.toObject() : visit;
-  const maid =
-    doc.maidId && typeof doc.maidId === 'object' && doc.maidId._id
-      ? {
-          _id: doc.maidId._id,
-          displayName: doc.maidId.displayName,
-          userId: doc.maidId.userId || null,
-        }
-      : null;
+
+  let maids = [];
+  if (Array.isArray(doc.maidIds) && doc.maidIds.length) {
+    maids = doc.maidIds.map((m) => presentMaid(m)).filter(Boolean);
+  }
+
   const client =
     doc.clientId && typeof doc.clientId === 'object' && doc.clientId._id
       ? {
           _id: doc.clientId._id,
-          displayName: doc.clientId.displayName,
+          name: doc.clientId.name || doc.clientId.displayName || '',
+          displayName: doc.clientId.name || doc.clientId.displayName || '',
           userId: doc.clientId.userId || null,
         }
       : null;
@@ -43,18 +64,28 @@ function presentVisit(visit) {
     doc.localityId && typeof doc.localityId === 'object' && doc.localityId._id
       ? {
           _id: doc.localityId._id,
-          label: doc.localityId.label,
+          name: doc.localityId.name || doc.localityId.label || '',
+          label: doc.localityId.name || doc.localityId.label || '',
           address: doc.localityId.address || '',
         }
       : null;
 
+  const maidIds = maids.length
+    ? maids.map((m) => m._id)
+    : Array.isArray(doc.maidIds)
+      ? doc.maidIds
+      : [];
+
   return {
     _id: doc._id,
     companyId: doc.companyId,
-    maidId: maid ? maid._id : doc.maidId,
+    maidIds,
+    maidId: maidIds[0] || null,
+    maids,
+    maid: maids[0] || null,
+    teamGroupId: doc.teamGroupId || null,
     clientId: client ? client._id : doc.clientId,
     localityId: locality ? locality._id : doc.localityId,
-    maid,
     client,
     locality,
     scheduledStart: doc.scheduledStart,
@@ -68,10 +99,6 @@ function presentVisit(visit) {
   };
 }
 
-function isStaffRole(role) {
-  return STAFF_ROLES.includes(String(role || '').toUpperCase());
-}
-
 async function findVisitInCompany(visitId, companyId) {
   const visit = await Visit.findById(visitId);
   if (!visit || !assertSameCompany(visit.companyId, companyId)) {
@@ -82,50 +109,60 @@ async function findVisitInCompany(visitId, companyId) {
 
 async function loadVisitRefs(visit) {
   return Visit.findById(visit._id)
-    .populate('maidId', 'displayName userId')
-    .populate('clientId', 'displayName userId')
-    .populate('localityId', 'label address')
+    .populate('maidIds', 'name userId')
+    .populate('clientId', 'name userId')
+    .populate('localityId', 'name address')
     .lean();
 }
 
+function logVisitAction(req, action, visit, meta = {}) {
+  return recordAction({
+    method: req.method,
+    path: req.originalUrl || req.path,
+    action,
+    statusCode: 200,
+    username: req.user?.username,
+    userId: req.user?._id,
+    resourceType: 'VISIT',
+    resourceId: visit?._id,
+    success: true,
+    ipAddress: req.ip,
+    userAgent: req.get?.('user-agent'),
+    meta: {
+      companyId: String(req.companyId || ''),
+      visitId: visit?._id ? String(visit._id) : undefined,
+      ...meta,
+    },
+  });
+}
+
 /**
- * Role-scoped filter: staff see all; maid/client see own linked profiles.
+ * Staff (linked or SCHEDULE/VIEW permission) see all; maid/client see own.
  */
 async function buildRoleScopeFilter(req) {
   const filter = { companyId: req.companyId };
-  const role = String(req.companyRole || '').toUpperCase();
 
-  if (req.isPlatformAdmin || isStaffRole(role)) {
+  if (req.isPlatformAdmin || isStaffProfile(req)) {
     return filter;
   }
 
-  if (role === 'MAID') {
-    const maid = await MaidProfile.findOne({
-      companyId: req.companyId,
-      userId: req.user._id,
-    })
-      .select('_id')
-      .lean();
-    if (!maid) {
-      filter._id = { $in: [] };
-      return filter;
-    }
-    filter.maidId = maid._id;
+  const canView = await userHasPermission(req.user, 'COMPANY:VIEW', {
+    resourceId: req.companyId,
+  });
+  const canSchedule = await userHasPermission(req.user, 'COMPANY:SCHEDULE', {
+    resourceId: req.companyId,
+  });
+  if (canView || canSchedule) {
     return filter;
   }
 
-  if (role === 'CLIENT') {
-    const client = await ClientProfile.findOne({
-      companyId: req.companyId,
-      userId: req.user._id,
-    })
-      .select('_id')
-      .lean();
-    if (!client) {
-      filter._id = { $in: [] };
-      return filter;
-    }
-    filter.clientId = client._id;
+  if (isMaidProfile(req) && req.companyProfile) {
+    filter.maidIds = req.companyProfile._id;
+    return filter;
+  }
+
+  if (isClientProfile(req) && req.companyProfile) {
+    filter.clientId = req.companyProfile._id;
     return filter;
   }
 
@@ -134,40 +171,70 @@ async function buildRoleScopeFilter(req) {
 }
 
 async function assertVisitAccess(req, visit) {
-  if (req.isPlatformAdmin || isStaffRole(req.companyRole)) {
+  if (req.isPlatformAdmin || isStaffProfile(req)) {
     return true;
   }
-  const role = String(req.companyRole || '').toUpperCase();
-  if (role === 'MAID') {
-    const maid = await MaidProfile.findOne({
-      companyId: req.companyId,
-      userId: req.user._id,
-    })
-      .select('_id')
-      .lean();
-    return maid && String(maid._id) === String(visit.maidId);
+  const canView = await userHasPermission(req.user, 'COMPANY:VIEW', {
+    resourceId: req.companyId,
+  });
+  if (canView) return true;
+
+  if (isMaidProfile(req) && req.companyProfile) {
+    return (visit.maidIds || []).some((id) => String(id) === String(req.companyProfile._id));
   }
-  if (role === 'CLIENT') {
-    const client = await ClientProfile.findOne({
-      companyId: req.companyId,
-      userId: req.user._id,
-    })
-      .select('_id')
-      .lean();
-    return client && String(client._id) === String(visit.clientId);
+  if (isClientProfile(req) && req.companyProfile) {
+    return String(visit.clientId) === String(req.companyProfile._id);
   }
   return false;
 }
 
-async function validateVisitRefs({ companyId, maidId, clientId, localityId }) {
-  const [maid, client, locality] = await Promise.all([
-    MaidProfile.findById(maidId),
-    ClientProfile.findById(clientId),
+async function resolveMaidIds({ companyId, maidIds, maidId, teamGroupId }) {
+  const ids = new Set();
+
+  if (Array.isArray(maidIds)) {
+    for (const id of maidIds) {
+      if (id) ids.add(String(id));
+    }
+  }
+  if (maidId) ids.add(String(maidId));
+
+  if (teamGroupId) {
+    const group = await Group.findById(teamGroupId).lean();
+    if (!group) {
+      return { error: 'Team group not found.' };
+    }
+    if (group.companyId && !assertSameCompany(group.companyId, companyId)) {
+      return { error: 'Team group does not belong to this company.' };
+    }
+    for (const mid of group.maidIds || []) {
+      ids.add(String(mid));
+    }
+  }
+
+  if (!ids.size) {
+    return { error: 'At least one maid is required.' };
+  }
+
+  return { maidIds: [...ids], teamGroupId: teamGroupId || null };
+}
+
+async function validateVisitRefs({ companyId, maidIds, clientId, localityId }) {
+  const [maids, client, locality] = await Promise.all([
+    Maid.find({ _id: { $in: maidIds } }),
+    Client.findById(clientId),
     Locality.findById(localityId),
   ]);
 
-  if (!maid || !assertSameCompany(maid.companyId, companyId)) {
-    return { error: 'Maid not found in this company.' };
+  if (maids.length !== maidIds.length) {
+    return { error: 'One or more maids were not found.' };
+  }
+  for (const maid of maids) {
+    if (!assertSameCompany(maid.companyId, companyId)) {
+      return { error: 'Maid not found in this company.' };
+    }
+    if (!maid.active) {
+      return { error: `Maid "${maid.name}" is inactive.` };
+    }
   }
   if (!client || !assertSameCompany(client.companyId, companyId)) {
     return { error: 'Client not found in this company.' };
@@ -178,13 +245,40 @@ async function validateVisitRefs({ companyId, maidId, clientId, localityId }) {
   if (String(locality.clientId) !== String(client._id)) {
     return { error: 'Locality does not belong to the selected client.' };
   }
-  if (!maid.active) {
-    return { error: 'Maid is inactive.' };
-  }
   if (!client.active) {
     return { error: 'Client is inactive.' };
   }
-  return { maid, client, locality };
+  return { maids, client, locality };
+}
+
+/**
+ * Find overlapping active visits for any of the given maids.
+ */
+async function findScheduleConflicts({
+  companyId,
+  maidIds,
+  scheduledStart,
+  scheduledEnd,
+  excludeVisitId = null,
+}) {
+  const filter = {
+    companyId,
+    status: { $in: ACTIVE_SCHEDULE_STATUSES },
+    maidIds: { $in: maidIds },
+    scheduledStart: { $lt: scheduledEnd },
+    scheduledEnd: { $gt: scheduledStart },
+  };
+  if (excludeVisitId) {
+    filter._id = { $ne: excludeVisitId };
+  }
+
+  const conflicts = await Visit.find(filter)
+    .populate('maidIds', 'name userId')
+    .populate('clientId', 'name userId')
+    .populate('localityId', 'name address')
+    .lean();
+
+  return conflicts.map(presentVisit);
 }
 
 function companyName(req) {
@@ -205,7 +299,7 @@ exports.listVisits = async (req, res) => {
       filter.status = String(req.query.status).toUpperCase();
     }
     if (req.query.maidId) {
-      filter.maidId = req.query.maidId;
+      filter.maidIds = req.query.maidId;
     }
     if (req.query.clientId) {
       filter.clientId = req.query.clientId;
@@ -232,9 +326,9 @@ exports.listVisits = async (req, res) => {
       .sort({ [sortField]: sortOrder, _id: sortOrder })
       .skip(skip)
       .limit(limit)
-      .populate('maidId', 'displayName userId')
-      .populate('clientId', 'displayName userId')
-      .populate('localityId', 'label address')
+      .populate('maidIds', 'name userId')
+      .populate('clientId', 'name userId')
+      .populate('localityId', 'name address')
       .lean();
 
     res.status(200).json(
@@ -275,8 +369,17 @@ exports.getVisit = async (req, res) => {
 
 exports.createVisit = async (req, res) => {
   try {
-    const { maidId, clientId, localityId, scheduledStart, scheduledEnd, notes, status } =
-      req.validated;
+    const {
+      maidId,
+      maidIds,
+      teamGroupId,
+      clientId,
+      localityId,
+      scheduledStart,
+      scheduledEnd,
+      notes,
+      status,
+    } = req.validated;
 
     if (scheduledEnd <= scheduledStart) {
       return sendError(res, 400, 'scheduledEnd must be after scheduledStart.', {
@@ -284,9 +387,19 @@ exports.createVisit = async (req, res) => {
       });
     }
 
+    const resolved = await resolveMaidIds({
+      companyId: req.companyId,
+      maidIds,
+      maidId,
+      teamGroupId,
+    });
+    if (resolved.error) {
+      return sendError(res, 400, resolved.error, { code: 'VALIDATION' });
+    }
+
     const refs = await validateVisitRefs({
       companyId: req.companyId,
-      maidId,
+      maidIds: resolved.maidIds,
       clientId,
       localityId,
     });
@@ -294,9 +407,24 @@ exports.createVisit = async (req, res) => {
       return sendError(res, 400, refs.error, { code: 'VALIDATION' });
     }
 
+    const conflicts = await findScheduleConflicts({
+      companyId: req.companyId,
+      maidIds: resolved.maidIds,
+      scheduledStart,
+      scheduledEnd,
+    });
+    if (conflicts.length) {
+      return res.status(409).json({
+        message: 'One or more maids are already booked for this window.',
+        code: 'SCHEDULE_CONFLICT',
+        conflicts,
+      });
+    }
+
     const visit = await Visit.create({
       companyId: req.companyId,
-      maidId,
+      maidIds: resolved.maidIds,
+      teamGroupId: resolved.teamGroupId,
       clientId,
       localityId,
       scheduledStart,
@@ -310,6 +438,12 @@ exports.createVisit = async (req, res) => {
     } catch (notifyErr) {
       console.error('visit create notify failed:', notifyErr.message);
     }
+
+    await logVisitAction(req, 'visit.create', visit, {
+      maidIds: resolved.maidIds.map(String),
+      scheduledStart,
+      scheduledEnd,
+    });
 
     const populated = await loadVisitRefs(visit);
     res.status(201).json({ visit: presentVisit(populated) });
@@ -331,26 +465,57 @@ exports.updateVisit = async (req, res) => {
       });
     }
 
-    const nextMaidId = 'maidId' in req.validated ? req.validated.maidId : visit.maidId;
+    const before = {
+      maidIds: (visit.maidIds || []).map(String),
+      scheduledStart: visit.scheduledStart,
+      scheduledEnd: visit.scheduledEnd,
+      status: visit.status,
+    };
+
+    let nextMaidIds = (visit.maidIds || []).map(String);
+    let nextTeamGroupId = visit.teamGroupId;
+
+    if (
+      'maidIds' in req.validated ||
+      'maidId' in req.validated ||
+      'teamGroupId' in req.validated
+    ) {
+      const resolved = await resolveMaidIds({
+        companyId: req.companyId,
+        maidIds: 'maidIds' in req.validated ? req.validated.maidIds : visit.maidIds,
+        maidId: req.validated.maidId,
+        teamGroupId:
+          'teamGroupId' in req.validated ? req.validated.teamGroupId : visit.teamGroupId,
+      });
+      if (resolved.error) {
+        return sendError(res, 400, resolved.error, { code: 'VALIDATION' });
+      }
+      nextMaidIds = resolved.maidIds;
+      nextTeamGroupId = resolved.teamGroupId;
+    }
+
     const nextClientId = 'clientId' in req.validated ? req.validated.clientId : visit.clientId;
     const nextLocalityId =
       'localityId' in req.validated ? req.validated.localityId : visit.localityId;
 
     if (
+      'maidIds' in req.validated ||
       'maidId' in req.validated ||
+      'teamGroupId' in req.validated ||
       'clientId' in req.validated ||
       'localityId' in req.validated
     ) {
       const refs = await validateVisitRefs({
         companyId: req.companyId,
-        maidId: nextMaidId,
+        maidIds: nextMaidIds,
         clientId: nextClientId,
         localityId: nextLocalityId,
       });
       if (refs.error) {
         return sendError(res, 400, refs.error, { code: 'VALIDATION' });
       }
-      visit.maidId = nextMaidId;
+      visit.maidIds = nextMaidIds;
+      visit.teamGroupId = nextTeamGroupId;
       visit.clientId = nextClientId;
       visit.localityId = nextLocalityId;
     }
@@ -365,12 +530,34 @@ exports.updateVisit = async (req, res) => {
       });
     }
 
+    const scheduleTouched =
+      'scheduledStart' in req.validated ||
+      'scheduledEnd' in req.validated ||
+      'maidIds' in req.validated ||
+      'maidId' in req.validated ||
+      'teamGroupId' in req.validated;
+
+    if (scheduleTouched) {
+      const conflicts = await findScheduleConflicts({
+        companyId: req.companyId,
+        maidIds: visit.maidIds,
+        scheduledStart: visit.scheduledStart,
+        scheduledEnd: visit.scheduledEnd,
+        excludeVisitId: visit._id,
+      });
+      if (conflicts.length) {
+        return res.status(409).json({
+          message: 'One or more maids are already booked for this window.',
+          code: 'SCHEDULE_CONFLICT',
+          conflicts,
+        });
+      }
+    }
+
     const previousStatus = visit.status;
     let notifyEvent = 'updated';
     let scheduleChanged =
-      'scheduledStart' in req.validated ||
-      'scheduledEnd' in req.validated ||
-      'maidId' in req.validated ||
+      scheduleTouched ||
       'clientId' in req.validated ||
       'localityId' in req.validated;
 
@@ -415,6 +602,16 @@ exports.updateVisit = async (req, res) => {
       }
     }
 
+    await logVisitAction(req, 'visit.update', visit, {
+      before,
+      after: {
+        maidIds: (visit.maidIds || []).map(String),
+        scheduledStart: visit.scheduledStart,
+        scheduledEnd: visit.scheduledEnd,
+        status: visit.status,
+      },
+    });
+
     const populated = await loadVisitRefs(visit);
     res.status(200).json({ visit: presentVisit(populated) });
   } catch (error) {
@@ -422,21 +619,31 @@ exports.updateVisit = async (req, res) => {
   }
 };
 
+async function assertCheckInOutAllowed(req, visit) {
+  if (!(await assertVisitAccess(req, visit))) {
+    return false;
+  }
+  if (req.isPlatformAdmin || isStaffProfile(req)) {
+    return true;
+  }
+  const canCheckIn = await userHasPermission(req.user, 'COMPANY:CHECK_IN', {
+    resourceId: req.companyId,
+  });
+  if (canCheckIn) return true;
+  if (isMaidProfile(req) && req.companyProfile) {
+    return (visit.maidIds || []).some((id) => String(id) === String(req.companyProfile._id));
+  }
+  return false;
+}
+
 exports.checkInVisit = async (req, res) => {
   try {
     const visit = await findVisitInCompany(req.params.id, req.companyId);
     if (!visit) {
       return sendError(res, 404, 'Visit not found.', ERROR_CODES.NOT_FOUND);
     }
-    if (!(await assertVisitAccess(req, visit))) {
+    if (!(await assertCheckInOutAllowed(req, visit))) {
       return sendError(res, 403, 'Forbidden: not allowed to check in this visit.', {
-        code: 'FORBIDDEN',
-      });
-    }
-
-    const role = String(req.companyRole || '').toUpperCase();
-    if (!req.isPlatformAdmin && !isStaffRole(role) && role !== 'MAID') {
-      return sendError(res, 403, 'Only staff or the assigned maid can check in.', {
         code: 'FORBIDDEN',
       });
     }
@@ -460,6 +667,10 @@ exports.checkInVisit = async (req, res) => {
       console.error('visit check-in notify failed:', notifyErr.message);
     }
 
+    await logVisitAction(req, 'visit.check_in', visit, {
+      actualStart: visit.actualStart,
+    });
+
     const populated = await loadVisitRefs(visit);
     res.status(200).json({ visit: presentVisit(populated) });
   } catch (error) {
@@ -473,15 +684,8 @@ exports.checkOutVisit = async (req, res) => {
     if (!visit) {
       return sendError(res, 404, 'Visit not found.', ERROR_CODES.NOT_FOUND);
     }
-    if (!(await assertVisitAccess(req, visit))) {
+    if (!(await assertCheckInOutAllowed(req, visit))) {
       return sendError(res, 403, 'Forbidden: not allowed to check out this visit.', {
-        code: 'FORBIDDEN',
-      });
-    }
-
-    const role = String(req.companyRole || '').toUpperCase();
-    if (!req.isPlatformAdmin && !isStaffRole(role) && role !== 'MAID') {
-      return sendError(res, 403, 'Only staff or the assigned maid can check out.', {
         code: 'FORBIDDEN',
       });
     }
@@ -512,6 +716,11 @@ exports.checkOutVisit = async (req, res) => {
     } catch (notifyErr) {
       console.error('visit check-out notify failed:', notifyErr.message);
     }
+
+    await logVisitAction(req, 'visit.check_out', visit, {
+      actualStart: visit.actualStart,
+      actualEnd: visit.actualEnd,
+    });
 
     const populated = await loadVisitRefs(visit);
     res.status(200).json({ visit: presentVisit(populated) });
@@ -552,6 +761,8 @@ exports.cancelVisit = async (req, res) => {
       console.error('visit cancel notify failed:', notifyErr.message);
     }
 
+    await logVisitAction(req, 'visit.cancel', visit, {});
+
     const populated = await loadVisitRefs(visit);
     res.status(200).json({ visit: presentVisit(populated) });
   } catch (error) {
@@ -570,8 +781,13 @@ exports.deleteVisit = async (req, res) => {
         code: 'VALIDATION',
       });
     }
+    const visitId = visit._id;
     await Visit.deleteOne({ _id: visit._id });
-    res.status(200).json({ message: 'Visit deleted.', id: visit._id });
+    await logVisitAction(req, 'visit.delete', { _id: visitId }, {
+      scheduledStart: visit.scheduledStart,
+      scheduledEnd: visit.scheduledEnd,
+    });
+    res.status(200).json({ message: 'Visit deleted.', id: visitId });
   } catch (error) {
     return sendServerError(res, error, 'Error deleting visit.');
   }

@@ -102,10 +102,15 @@ describe('route schemas', () => {
     ).toThrow(/Invalid Group id/);
   });
 
-  it('createAssetBody rejects survey kinds and empty name', () => {
-    expect(() => createAssetBody({ body: { kind: 'SURVEY', name: 'x' } })).toThrow(/surveys API/);
+  it('createAssetBody rejects generic/invalid kinds and requires a name', () => {
+    expect(() => createAssetBody({ body: { kind: 'SURVEY', name: 'x' } })).toThrow(/dedicated APIs/i);
     expect(() => createAssetBody({ body: { kind: 'WIDGET', name: 'x' } })).toThrow(/Invalid asset kind/);
-    expect(createAssetBody({ body: { name: ' Doc ' } }).kind).toBe('DOCUMENT');
+    expect(() => createAssetBody({ body: { name: ' Doc ' } })).toThrow(/Invalid asset kind/);
+    expect(createAssetBody({ body: { kind: 'company', name: ' Doc ' } })).toEqual({
+      name: 'Doc',
+      description: '',
+      kind: 'COMPANY',
+    });
   });
 });
 

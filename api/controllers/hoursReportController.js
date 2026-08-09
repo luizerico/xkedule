@@ -1,6 +1,6 @@
 const Visit = require('../models/Visit');
-const MaidProfile = require('../models/MaidProfile');
-const ClientProfile = require('../models/ClientProfile');
+const Maid = require('../models/assets/Maid');
+const Client = require('../models/assets/Client');
 const RatePeriod = require('../models/RatePeriod');
 const { sendError, sendServerError, ERROR_CODES } = require('../utils/httpErrors');
 
@@ -85,30 +85,30 @@ exports.getHoursReport = async (req, res) => {
       ],
     };
 
-    if (req.query.maidId) filter.maidId = req.query.maidId;
+    if (req.query.maidId) filter.maidIds = req.query.maidId;
     if (req.query.clientId) filter.clientId = req.query.clientId;
 
     const visits = await Visit.find(filter)
-      .select('maidId clientId localityId scheduledStart scheduledEnd actualStart actualEnd status')
+      .select('maidIds clientId localityId scheduledStart scheduledEnd actualStart actualEnd status')
       .lean();
 
-    const maidIds = [...new Set(visits.map((v) => String(v.maidId)))];
+    const maidIds = [...new Set(visits.flatMap((v) => (v.maidIds || []).map(String)))];
     const clientIds = [...new Set(visits.map((v) => String(v.clientId)))];
 
     const [maids, clients, rates] = await Promise.all([
-      MaidProfile.find({ _id: { $in: maidIds }, companyId: req.companyId })
-        .select('displayName')
+      Maid.find({ _id: { $in: maidIds }, companyId: req.companyId })
+        .select('name')
         .lean(),
-      ClientProfile.find({ _id: { $in: clientIds }, companyId: req.companyId })
-        .select('displayName')
+      Client.find({ _id: { $in: clientIds }, companyId: req.companyId })
+        .select('name')
         .lean(),
       RatePeriod.find({ companyId: req.companyId, maidId: { $in: maidIds } })
         .sort({ effectiveFrom: -1 })
         .lean(),
     ]);
 
-    const maidNameById = new Map(maids.map((m) => [String(m._id), m.displayName]));
-    const clientNameById = new Map(clients.map((c) => [String(c._id), c.displayName]));
+    const maidNameById = new Map(maids.map((m) => [String(m._id), m.name]));
+    const clientNameById = new Map(clients.map((c) => [String(c._id), c.name]));
     const ratesByMaid = new Map();
     for (const rate of rates) {
       const key = String(rate.maidId);
@@ -125,37 +125,40 @@ exports.getHoursReport = async (req, res) => {
     for (const visit of visits) {
       const hours = visitHours(visit);
       const at = visit.actualStart || visit.scheduledStart;
-      const rate = rateForVisit(ratesByMaid, visit.maidId, at);
-      const hourlyRate = rate ? Number(rate.hourlyRate) : 0;
-      if (rate?.currency) currency = rate.currency;
-      if (!rate) missingRateCount += 1;
-      const cost = hours * hourlyRate;
-
       totalHours += hours;
-      totalCost += cost;
 
-      const parts = [];
-      if (groupByMaid) parts.push(`m:${visit.maidId}`);
-      if (groupByClient) parts.push(`c:${visit.clientId}`);
-      const key = parts.join('|');
+      const crew = Array.isArray(visit.maidIds) && visit.maidIds.length ? visit.maidIds : [null];
+      for (const maidId of crew) {
+        const rate = maidId ? rateForVisit(ratesByMaid, maidId, at) : null;
+        const hourlyRate = rate ? Number(rate.hourlyRate) : 0;
+        if (rate?.currency) currency = rate.currency;
+        if (!rate) missingRateCount += 1;
+        const cost = hours * hourlyRate;
+        totalCost += cost;
 
-      let row = buckets.get(key);
-      if (!row) {
-        row = {
-          maidId: groupByMaid ? String(visit.maidId) : null,
-          maidName: groupByMaid ? maidNameById.get(String(visit.maidId)) || null : null,
-          clientId: groupByClient ? String(visit.clientId) : null,
-          clientName: groupByClient ? clientNameById.get(String(visit.clientId)) || null : null,
-          visitCount: 0,
-          hours: 0,
-          cost: 0,
-          currency,
-        };
-        buckets.set(key, row);
+        const parts = [];
+        if (groupByMaid) parts.push(`m:${maidId}`);
+        if (groupByClient) parts.push(`c:${visit.clientId}`);
+        const key = parts.join('|');
+
+        let row = buckets.get(key);
+        if (!row) {
+          row = {
+            maidId: groupByMaid ? (maidId ? String(maidId) : null) : null,
+            maidName: groupByMaid && maidId ? maidNameById.get(String(maidId)) || null : null,
+            clientId: groupByClient ? String(visit.clientId) : null,
+            clientName: groupByClient ? clientNameById.get(String(visit.clientId)) || null : null,
+            visitCount: 0,
+            hours: 0,
+            cost: 0,
+            currency,
+          };
+          buckets.set(key, row);
+        }
+        row.visitCount += 1;
+        row.hours += hours;
+        row.cost += cost;
       }
-      row.visitCount += 1;
-      row.hours += hours;
-      row.cost += cost;
     }
 
     const rows = [...buckets.values()]

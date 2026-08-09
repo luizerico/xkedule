@@ -2,7 +2,6 @@
  * @jest-environment node
  *
  * High-risk authorization allow/deny coverage for:
- * - survey response submit/list
  * - permissions ACL read/write
  * - identity admin routes (users / groups / admin password reset)
  */
@@ -11,7 +10,6 @@ process.env.JWT_SECRET = 'test-jwt-secret';
 process.env.NODE_ENV = 'test';
 
 const request = require('supertest');
-const Group = require('../api/models/Group');
 const {
   connectTestDatabase,
   disconnectTestDatabase,
@@ -20,7 +18,6 @@ const {
   seedAdminUser,
   seedUnprivilegedUser,
 } = require('./helpers/apiTestUtils');
-const { replaceGroupPermissions } = require('../api/services/rbacService');
 
 async function login(app, username, password) {
   const res = await request(app).post('/api/auth/login').send({ username, password });
@@ -29,16 +26,13 @@ async function login(app, username, password) {
   return res.body.token;
 }
 
-async function createSurvey(app, token, name = 'Pulse') {
+async function createCompany(app, token, name = 'ACL Co') {
   const res = await request(app)
-    .post('/api/surveys')
+    .post('/api/companies')
     .set('Authorization', `Bearer ${token}`)
-    .send({
-      name,
-      questions: [{ prompt: 'Ok?', type: 'yes_no' }],
-    });
+    .send({ name });
   expect(res.status).toBe(201);
-  return res.body;
+  return res.body.company;
 }
 
 describe('High-risk authz paths', () => {
@@ -76,134 +70,15 @@ describe('High-risk authz paths', () => {
     viewerToken = await login(app, 'viewer', 'Password123!');
   });
 
-  describe('Survey responses', () => {
-    it('denies unprivileged users from submitting or listing responses', async () => {
-      const survey = await createSurvey(app, adminToken, 'Locked survey');
-      const auth = { Authorization: `Bearer ${viewerToken}` };
-      const questionId = survey.questions[0].questionId;
-
-      const submit = await request(app)
-        .post(`/api/surveys/${survey._id}/responses`)
-        .set(auth)
-        .send({ answers: [{ questionId, value: 'Yes' }] });
-      expect(submit.status).toBe(403);
-
-      const list = await request(app)
-        .get(`/api/surveys/${survey._id}/responses`)
-        .set(auth);
-      expect(list.status).toBe(403);
-    });
-
-    it('allows SURVEY:READ to submit answers; results remain admin-only', async () => {
-      const survey = await createSurvey(app, adminToken, 'Scoped survey');
-      const questionId = survey.questions[0].questionId;
-
-      const surveyReaders = await Group.create({
-        name: 'survey-readers',
-        description: 'Can read and answer surveys',
-        members: [viewer.user._id],
-      });
-      await replaceGroupPermissions(surveyReaders._id, [
-        {
-          groupId: surveyReaders._id,
-          resourceType: 'SURVEY',
-          target: '*',
-          resourceId: null,
-          permission: 'READ',
-        },
-      ]);
-
-      const token = await login(app, 'viewer', 'Password123!');
-      const auth = { Authorization: `Bearer ${token}` };
-
-      const submit = await request(app)
-        .post(`/api/surveys/${survey._id}/responses`)
-        .set(auth)
-        .send({ answers: [{ questionId, value: 'Yes' }] });
-      expect(submit.status).toBe(201);
-      expect(submit.body.kind).toBe('SURVEY_RESPONSE');
-      expect(String(submit.body.surveyId)).toBe(String(survey._id));
-
-      const list = await request(app)
-        .get(`/api/surveys/${survey._id}/responses`)
-        .set(auth);
-      expect(list.status).toBe(403);
-    });
-
-    it('allows admin to submit and list responses', async () => {
-      const survey = await createSurvey(app, adminToken, 'Admin survey');
-      const auth = { Authorization: `Bearer ${adminToken}` };
-      const questionId = survey.questions[0].questionId;
-
-      const submit = await request(app)
-        .post(`/api/surveys/${survey._id}/responses`)
-        .set(auth)
-        .send({ answers: [{ questionId, value: 'No' }] });
-      expect(submit.status).toBe(201);
-
-      const list = await request(app)
-        .get(`/api/surveys/${survey._id}/responses`)
-        .set(auth);
-      expect(list.status).toBe(200);
-      expect(list.body.responses).toHaveLength(1);
-    });
-
-    it('allows instance SURVEY:READ to answer that survey only; results stay admin-only', async () => {
-      const surveyA = await createSurvey(app, adminToken, 'Survey A');
-      const surveyB = await createSurvey(app, adminToken, 'Survey B');
-      const qA = surveyA.questions[0].questionId;
-      const qB = surveyB.questions[0].questionId;
-
-      const limited = await Group.create({
-        name: 'survey-a-readers',
-        members: [viewer.user._id],
-      });
-      await replaceGroupPermissions(limited._id, [
-        {
-          groupId: limited._id,
-          resourceType: 'SURVEY',
-          target: surveyA.name,
-          resourceId: surveyA._id,
-          permission: 'READ',
-        },
-      ]);
-
-      const token = await login(app, 'viewer', 'Password123!');
-      const auth = { Authorization: `Bearer ${token}` };
-
-      const submitA = await request(app)
-        .post(`/api/surveys/${surveyA._id}/responses`)
-        .set(auth)
-        .send({ answers: [{ questionId: qA, value: 'Yes' }] });
-      expect(submitA.status).toBe(201);
-
-      const submitB = await request(app)
-        .post(`/api/surveys/${surveyB._id}/responses`)
-        .set(auth)
-        .send({ answers: [{ questionId: qB, value: 'Yes' }] });
-      expect(submitB.status).toBe(403);
-
-      const listA = await request(app)
-        .get(`/api/surveys/${surveyA._id}/responses`)
-        .set(auth);
-      expect(listA.status).toBe(403);
-
-      const listB = await request(app)
-        .get(`/api/surveys/${surveyB._id}/responses`)
-        .set(auth);
-      expect(listB.status).toBe(403);
-    });
-  });
-
   describe('Permissions ACL', () => {
     it('allows admin to read and apply ACL and denies unprivileged users', async () => {
-      const survey = await createSurvey(app, adminToken, 'ACL survey');
+      const company = await createCompany(app, adminToken, 'ACL Co');
       const adminAuth = { Authorization: `Bearer ${adminToken}` };
       const viewerAuth = { Authorization: `Bearer ${viewerToken}` };
 
       const getDenied = await request(app)
         .get('/api/permissions/acl')
-        .query({ resourceType: 'SURVEY', resourceIds: survey._id })
+        .query({ resourceType: 'COMPANY', resourceIds: company._id })
         .set(viewerAuth);
       expect(getDenied.status).toBe(403);
 
@@ -211,14 +86,14 @@ describe('High-risk authz paths', () => {
         .post('/api/permissions/acl')
         .set(viewerAuth)
         .send({
-          resourceType: 'SURVEY',
+          resourceType: 'COMPANY',
           allObjects: false,
-          objects: [{ id: survey._id, label: survey.name }],
+          objects: [{ id: company._id, label: company.name }],
           entries: [
             {
               principalType: 'USER',
               principalId: String(viewer.user._id),
-              scopes: ['READ'],
+              scopes: ['VIEW'],
             },
           ],
         });
@@ -236,14 +111,14 @@ describe('High-risk authz paths', () => {
         .post('/api/permissions/acl')
         .set(adminAuth)
         .send({
-          resourceType: 'SURVEY',
+          resourceType: 'COMPANY',
           allObjects: false,
-          objects: [{ id: survey._id, label: survey.name }],
+          objects: [{ id: company._id, label: company.name }],
           entries: [
             {
               principalType: 'USER',
               principalId: String(viewer.user._id),
-              scopes: ['READ'],
+              scopes: ['VIEW'],
             },
           ],
         });
@@ -253,21 +128,21 @@ describe('High-risk authz paths', () => {
           expect.objectContaining({
             principalType: 'USER',
             principalId: String(viewer.user._id),
-            scopes: expect.arrayContaining(['READ']),
+            scopes: expect.arrayContaining(['VIEW']),
           }),
         ])
       );
 
       const getAllowed = await request(app)
         .get('/api/permissions/acl')
-        .query({ resourceType: 'SURVEY', resourceIds: survey._id })
+        .query({ resourceType: 'COMPANY', resourceIds: company._id })
         .set(adminAuth);
       expect(getAllowed.status).toBe(200);
       expect(getAllowed.body.entries.length).toBeGreaterThan(0);
 
       const catalog = await request(app).get('/api/permissions/catalog').set(adminAuth);
       expect(catalog.status).toBe(200);
-      expect(catalog.body.resourceTypes).toEqual(expect.arrayContaining(['SURVEY']));
+      expect(catalog.body.resourceTypes).toEqual(expect.arrayContaining(['COMPANY']));
     });
   });
 

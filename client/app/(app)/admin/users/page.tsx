@@ -25,6 +25,7 @@ interface UserRecord {
   username: string;
   email: string;
   isVerified?: boolean;
+  isLocked?: boolean;
   lastLoginAt?: string | null;
   createdAt?: string;
   groups?: UserGroup[];
@@ -81,6 +82,7 @@ export default function AdminUsersPage() {
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [lockingId, setLockingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<UserRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [passwordUser, setPasswordUser] = useState<UserRecord | null>(null);
@@ -180,6 +182,27 @@ export default function AdminUsersPage() {
       setError(err instanceof Error ? err.message : 'Failed to update verification.');
     } finally {
       setVerifyingId(null);
+    }
+  };
+
+  const handleToggleLocked = async (user: UserRecord) => {
+    setError(null);
+    setLockingId(user._id);
+    const next = !user.isLocked;
+    try {
+      await apiPut(`/users/${user._id}`, { isLocked: next });
+      pushToast({
+        tone: next ? 'info' : 'success',
+        title: next ? 'User locked' : 'User unlocked',
+        message: next
+          ? `${user.username} is blocked from signing in and was disconnected.`
+          : `${user.username} can sign in again.`,
+      });
+      await loadUsers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update lock status.');
+    } finally {
+      setLockingId(null);
     }
   };
 
@@ -407,6 +430,9 @@ export default function AdminUsersPage() {
                         ) : (
                           <span className="font-medium text-[var(--muted)]">Not verified</span>
                         )}
+                        {user.isLocked ? (
+                          <span className="ml-2 text-[var(--danger)]">Locked</span>
+                        ) : null}
                       </td>
                     ) : null}
                     {isVisible('lastLogin') ? (
@@ -433,6 +459,20 @@ export default function AdminUsersPage() {
                             icon="password"
                             label="Change password"
                             onClick={() => setPasswordUser(user)}
+                          />
+                          <AccessIconButton
+                            allowed={canWrite}
+                            icon={user.isLocked ? 'unlock' : 'lock'}
+                            label={
+                              lockingId === user._id
+                                ? 'Updating…'
+                                : user.isLocked
+                                  ? 'Unlock'
+                                  : 'Lock'
+                            }
+                            danger={!user.isLocked}
+                            onClick={() => handleToggleLocked(user)}
+                            disabled={lockingId === user._id}
                           />
                           <AccessIconButton
                             allowed={canDelete}

@@ -1,11 +1,10 @@
 const Notification = require('../models/Notification');
-const Membership = require('../models/Membership');
-const MaidProfile = require('../models/MaidProfile');
-const ClientProfile = require('../models/ClientProfile');
+const Staff = require('../models/assets/Staff');
+const Maid = require('../models/assets/Maid');
+const Client = require('../models/assets/Client');
 const User = require('../models/User');
 const { sendEmail } = require('./emailService');
 const { NOTIFICATION_TYPES } = require('../constants/notificationTypes');
-const { STAFF_ROLES } = require('../constants/companyRoles');
 
 /**
  * @param {object} opts
@@ -73,22 +72,28 @@ async function uniqueUserIds(ids) {
 }
 
 async function resolveStaffUserIds(companyId) {
-  const members = await Membership.find({
+  const staff = await Staff.find({
     companyId,
-    role: { $in: [...STAFF_ROLES] },
+    active: true,
+    userId: { $ne: null },
   })
     .select('userId')
     .lean();
-  return members.map((m) => m.userId).filter(Boolean);
+  return staff.map((s) => s.userId).filter(Boolean);
 }
 
 async function resolveVisitPartyUserIds(visit) {
-  const [maid, client] = await Promise.all([
-    MaidProfile.findById(visit.maidId).select('userId').lean(),
-    ClientProfile.findById(visit.clientId).select('userId').lean(),
+  const maidIds = Array.isArray(visit.maidIds)
+    ? visit.maidIds
+    : visit.maidId
+      ? [visit.maidId]
+      : [];
+  const [maids, client] = await Promise.all([
+    Maid.find({ _id: { $in: maidIds } }).select('userId').lean(),
+    Client.findById(visit.clientId).select('userId').lean(),
   ]);
   return {
-    maidUserId: maid?.userId || null,
+    maidUserIds: maids.map((m) => m.userId).filter(Boolean),
     clientUserId: client?.userId || null,
   };
 }
@@ -100,9 +105,15 @@ function formatVisitWhen(visit) {
 }
 
 function visitPayload(visit) {
+  const maidIds = Array.isArray(visit.maidIds)
+    ? visit.maidIds.map(String)
+    : visit.maidId
+      ? [String(visit.maidId)]
+      : [];
   return {
     visitId: String(visit._id),
-    maidId: String(visit.maidId),
+    maidIds,
+    maidId: maidIds[0] || null,
     clientId: String(visit.clientId),
     localityId: String(visit.localityId),
     status: visit.status,
@@ -122,7 +133,7 @@ async function notifyVisitEvent(event, visit, options = {}) {
   const when = formatVisitWhen(visit);
   const companyLabel = options.companyName || 'your company';
   const payload = visitPayload(visit);
-  const { maidUserId, clientUserId } = await resolveVisitPartyUserIds(visit);
+  const { maidUserIds, clientUserId } = await resolveVisitPartyUserIds(visit);
 
   /** @type {{ userId: any, type: string, title: string, body: string }[]} */
   const jobs = [];
@@ -133,13 +144,17 @@ async function notifyVisitEvent(event, visit, options = {}) {
     const verb = event === 'created' ? 'scheduled' : 'updated';
     const title = `Visit ${verb}`;
     const body = `A visit was ${verb} for ${when} at ${companyLabel}.`;
-    if (maidUserId) jobs.push({ userId: maidUserId, type, title, body });
+    for (const maidUserId of maidUserIds) {
+      jobs.push({ userId: maidUserId, type, title, body });
+    }
     if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
   } else if (event === 'confirmed') {
     const type = NOTIFICATION_TYPES.VISIT_CONFIRMED;
     const title = 'Visit confirmed';
     const body = `Your visit on ${when} was confirmed at ${companyLabel}.`;
-    if (maidUserId) jobs.push({ userId: maidUserId, type, title, body });
+    for (const maidUserId of maidUserIds) {
+      jobs.push({ userId: maidUserId, type, title, body });
+    }
     if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
   } else if (event === 'started' || event === 'completed') {
     const type =
@@ -156,13 +171,17 @@ async function notifyVisitEvent(event, visit, options = {}) {
     const type = NOTIFICATION_TYPES.VISIT_CANCELLED;
     const title = 'Visit cancelled';
     const body = `A visit scheduled for ${when} was cancelled at ${companyLabel}.`;
-    if (maidUserId) jobs.push({ userId: maidUserId, type, title, body });
+    for (const maidUserId of maidUserIds) {
+      jobs.push({ userId: maidUserId, type, title, body });
+    }
     if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
   } else if (event === 'no_show') {
     const type = NOTIFICATION_TYPES.VISIT_NO_SHOW;
     const title = 'Visit marked no-show';
     const body = `A visit scheduled for ${when} was marked no-show at ${companyLabel}.`;
-    if (maidUserId) jobs.push({ userId: maidUserId, type, title, body });
+    for (const maidUserId of maidUserIds) {
+      jobs.push({ userId: maidUserId, type, title, body });
+    }
     if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
     const staffIds = await resolveStaffUserIds(companyId);
     for (const userId of staffIds) {

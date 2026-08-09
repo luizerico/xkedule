@@ -7,11 +7,19 @@ const BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || '/api';
 
 class ApiError extends Error {
   code?: string;
+  /** Full parsed JSON error body, when available (e.g. visit conflicts[]). */
+  details?: Record<string, unknown>;
 
-  constructor(message: string, public status: number, code?: string) {
+  constructor(
+    message: string,
+    public status: number,
+    code?: string,
+    details?: Record<string, unknown>
+  ) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -37,7 +45,9 @@ function resolveUrl(endpoint: string): string {
   return `${BASE_URL.replace(/\/$/, '')}${path}`;
 }
 
-async function parseError(res: Response): Promise<{ message: string; code?: string }> {
+async function parseError(
+  res: Response
+): Promise<{ message: string; code?: string; body?: Record<string, unknown> }> {
   try {
     const errorData = (await res.json()) as {
       message?: string;
@@ -50,6 +60,7 @@ async function parseError(res: Response): Promise<{ message: string; code?: stri
       // Legacy top-level fields (pre-standardization).
       hint?: string;
       username?: string;
+      [key: string]: unknown;
     };
     const details = errorData.details && typeof errorData.details === 'object' ? errorData.details : {};
     const username =
@@ -72,7 +83,7 @@ async function parseError(res: Response): Promise<{ message: string; code?: stri
     if (hint) {
       parts.push(hint);
     }
-    return { message: parts.join(' '), code: errorData.code };
+    return { message: parts.join(' '), code: errorData.code, body: errorData };
   } catch {
     return { message: `API request failed with status ${res.status}` };
   }
@@ -118,7 +129,7 @@ async function request<T>(method: string, endpoint: string, bodyData?: object): 
     ) {
       handleUnauthorized(parsed.message, parsed.code);
     }
-    throw new ApiError(parsed.message, res.status, parsed.code);
+    throw new ApiError(parsed.message, res.status, parsed.code, parsed.body);
   }
 
   return res.json() as Promise<T>;

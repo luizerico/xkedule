@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/apiUtils';
 import { useToast } from '@/components/ToastProvider';
 import { useAccess } from '@/components/AccessProvider';
@@ -18,7 +19,7 @@ interface CompanyRecord {
 
 interface MemberRecord {
   _id: string;
-  role: string;
+  kind: 'STAFF' | 'MAID' | 'CLIENT';
   userId: string;
   user?: {
     _id: string;
@@ -28,13 +29,14 @@ interface MemberRecord {
   };
 }
 
-const ROLES = ['OWNER', 'STAFF', 'MAID', 'CLIENT'] as const;
-
 export default function CompanyAdminPage() {
   const { pushToast } = useToast();
-  const { company, companyRole, isCompanyStaff, refresh } = useAccess();
-  const canManage = isCompanyStaff;
-  const canRemove = companyRole === 'OWNER';
+  const { company, isAdmin, isCompanyStaff, refresh } = useAccess();
+  const searchParams = useSearchParams();
+  const companyIdParam = searchParams.get('companyId');
+  const companyId = companyIdParam || company?.id || null;
+  const viewingOtherCompany = Boolean(companyIdParam && companyIdParam !== company?.id);
+  const canManage = isAdmin || (isCompanyStaff && !viewingOtherCompany);
 
   const [companyData, setCompanyData] = useState<CompanyRecord | null>(null);
   const [members, setMembers] = useState<MemberRecord[]>([]);
@@ -48,23 +50,22 @@ export default function CompanyAdminPage() {
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<(typeof ROLES)[number]>('STAFF');
   const [inviting, setInviting] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<MemberRecord | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const load = useCallback(async () => {
-    if (!company?.id) {
+    if (!companyId) {
       setLoading(false);
-      setError('No company membership on this account.');
+      setError('No company selected.');
       return;
     }
     setLoading(true);
     setError(null);
     try {
       const [companyRes, membersRes] = await Promise.all([
-        apiGet<{ company: CompanyRecord }>(`/companies/${company.id}`),
-        apiGet<{ items: MemberRecord[] }>(`/companies/${company.id}/members`),
+        apiGet<{ company: CompanyRecord }>(`/companies/${companyId}`),
+        apiGet<{ items: MemberRecord[] }>(`/companies/${companyId}/members`),
       ]);
       setCompanyData(companyRes.company);
       setName(companyRes.company.name);
@@ -76,7 +77,7 @@ export default function CompanyAdminPage() {
     } finally {
       setLoading(false);
     }
-  }, [company?.id]);
+  }, [companyId]);
 
   useEffect(() => {
     void load();
@@ -84,15 +85,15 @@ export default function CompanyAdminPage() {
 
   const onSave = async (event: FormEvent) => {
     event.preventDefault();
-    if (!company?.id) return;
+    if (!companyId) return;
     setSaving(true);
     setError(null);
     try {
       const payload: Record<string, string> = { name, timezone };
-      if (companyRole === 'OWNER') {
+      if (isAdmin) {
         payload.status = status;
       }
-      const result = await apiPatch<{ company: CompanyRecord }>(`/companies/${company.id}`, payload);
+      const result = await apiPatch<{ company: CompanyRecord }>(`/companies/${companyId}`, payload);
       setCompanyData(result.company);
       pushToast({ tone: 'success', title: 'Company updated', message: 'Settings saved.' });
       await refresh();
@@ -105,46 +106,47 @@ export default function CompanyAdminPage() {
 
   const onInvite = async (event: FormEvent) => {
     event.preventDefault();
-    if (!company?.id) return;
+    if (!companyId) return;
     setInviting(true);
     setError(null);
     try {
-      await apiPost(`/companies/${company.id}/members`, {
+      await apiPost(`/companies/${companyId}/members`, {
         email: inviteEmail.trim(),
-        role: inviteRole,
       });
-      pushToast({ tone: 'success', title: 'Member added', message: inviteEmail });
+      pushToast({ tone: 'success', title: 'Staff added', message: inviteEmail });
       setInviteOpen(false);
       setInviteEmail('');
-      setInviteRole('STAFF');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add member.');
+      setError(err instanceof Error ? err.message : 'Failed to add staff.');
     } finally {
       setInviting(false);
     }
   };
 
   const onRemove = async () => {
-    if (!company?.id || !pendingRemove) return;
+    if (!companyId || !pendingRemove) return;
     setRemoving(true);
     try {
-      await apiDelete(`/companies/${company.id}/members/${pendingRemove._id}`);
-      pushToast({ tone: 'info', title: 'Member removed', message: 'Membership deleted.' });
+      await apiDelete(`/companies/${companyId}/members/${pendingRemove._id}`);
+      pushToast({ tone: 'info', title: 'Staff removed', message: 'Staff profile deleted.' });
       setPendingRemove(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove member.');
+      setError(err instanceof Error ? err.message : 'Failed to remove staff.');
     } finally {
       setRemoving(false);
     }
   };
 
-  if (!canManage) {
+  if (!companyId) {
     return (
       <div className="mx-auto max-w-3xl space-y-4">
         <Breadcrumbs items={[{ label: 'Home', href: '/' }, { label: 'Company' }]} />
-        <p className="text-sm text-[var(--muted)]">Company settings require OWNER or STAFF role.</p>
+        <p className="text-sm text-[var(--muted)]">
+          No company profile on this account. Admins can open a specific company from
+          Admin → Companies.
+        </p>
       </div>
     );
   }
@@ -157,8 +159,11 @@ export default function CompanyAdminPage() {
           Company
         </h1>
         <p className="mt-2 text-sm text-[var(--muted)]">
-          Manage your tenant settings and link users with company roles.
+          Manage tenant settings and Staff profiles linked to this company.
         </p>
+        {viewingOtherCompany ? (
+          <p className="mt-2 text-xs text-[var(--muted)]">Viewing as administrator.</p>
+        ) : null}
       </header>
 
       {error ? (
@@ -197,7 +202,7 @@ export default function CompanyAdminPage() {
                   className="w-full rounded-md border border-[var(--border)] px-3 py-2 text-sm"
                 />
               </div>
-              {companyRole === 'OWNER' ? (
+              {isAdmin ? (
                 <div>
                   <label className="mb-1 block text-sm font-medium" htmlFor="company-status">
                     Status
@@ -219,7 +224,7 @@ export default function CompanyAdminPage() {
                 </div>
               )}
               <div className="sm:col-span-2">
-                <AccessPrimaryButton allowed type="submit" disabled={saving}>
+                <AccessPrimaryButton allowed={canManage} type="submit" disabled={saving || !canManage}>
                   {saving ? 'Saving…' : 'Save changes'}
                 </AccessPrimaryButton>
               </div>
@@ -228,9 +233,9 @@ export default function CompanyAdminPage() {
 
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold text-[var(--foreground)]">Members</h2>
-              <AccessPrimaryButton allowed onClick={() => setInviteOpen(true)}>
-                Add member
+              <h2 className="text-lg font-semibold text-[var(--foreground)]">Staff</h2>
+              <AccessPrimaryButton allowed={canManage} onClick={() => setInviteOpen(true)}>
+                Add staff
               </AccessPrimaryButton>
             </div>
             <div className="overflow-x-auto rounded-xl border border-[var(--border)]">
@@ -239,7 +244,7 @@ export default function CompanyAdminPage() {
                   <tr>
                     <th className="px-4 py-3 font-medium">User</th>
                     <th className="px-4 py-3 font-medium">Email</th>
-                    <th className="px-4 py-3 font-medium">Role</th>
+                    <th className="px-4 py-3 font-medium">Profile</th>
                     <th className="px-4 py-3 font-medium">Actions</th>
                   </tr>
                 </thead>
@@ -247,7 +252,7 @@ export default function CompanyAdminPage() {
                   {members.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="px-4 py-6 text-[var(--muted)]">
-                        No members yet.
+                        No linked profiles yet.
                       </td>
                     </tr>
                   ) : (
@@ -257,9 +262,9 @@ export default function CompanyAdminPage() {
                           {member.user?.displayName || member.user?.username || member.userId}
                         </td>
                         <td className="px-4 py-3">{member.user?.email || '—'}</td>
-                        <td className="px-4 py-3">{member.role}</td>
+                        <td className="px-4 py-3">{member.kind}</td>
                         <td className="px-4 py-3">
-                          {canRemove ? (
+                          {canManage && member.kind === 'STAFF' ? (
                             <button
                               type="button"
                               className="text-[var(--danger)] hover:underline"
@@ -281,7 +286,7 @@ export default function CompanyAdminPage() {
         </>
       )}
 
-      <Modal isOpen={inviteOpen} onClose={() => setInviteOpen(false)} title="Add company member">
+      <Modal isOpen={inviteOpen} onClose={() => setInviteOpen(false)} title="Add staff">
         <form onSubmit={onInvite} className="space-y-4">
           <div>
             <label className="mb-1 block text-sm font-medium" htmlFor="invite-email">
@@ -296,35 +301,22 @@ export default function CompanyAdminPage() {
               className="w-full rounded-md border border-[var(--border)] px-3 py-2 text-sm"
             />
           </div>
-          <div>
-            <label className="mb-1 block text-sm font-medium" htmlFor="invite-role">
-              Role
-            </label>
-            <select
-              id="invite-role"
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as (typeof ROLES)[number])}
-              className="w-full rounded-md border border-[var(--border)] px-3 py-2 text-sm"
-            >
-              {ROLES.filter((role) => companyRole === 'OWNER' || role !== 'OWNER').map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </select>
-          </div>
+          <p className="text-xs text-[var(--muted)]">
+            Links the user as a Staff profile with VIEW/MANAGE/SCHEDULE/ASSOCIATE/REPORT/CHECK_IN
+            access on this company.
+          </p>
           <AccessPrimaryButton allowed type="submit" disabled={inviting}>
-            {inviting ? 'Adding…' : 'Add member'}
+            {inviting ? 'Adding…' : 'Add staff'}
           </AccessPrimaryButton>
         </form>
       </Modal>
 
       <ConfirmDeleteDialog
         isOpen={Boolean(pendingRemove)}
-        title="Remove member?"
+        title="Remove staff?"
         description={
           pendingRemove
-            ? `Remove ${pendingRemove.user?.username || pendingRemove.userId} from this company?`
+            ? `Remove ${pendingRemove.user?.username || pendingRemove.userId} from this company's staff?`
             : undefined
         }
         confirmLabel="Remove"

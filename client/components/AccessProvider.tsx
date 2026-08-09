@@ -21,6 +21,7 @@ import {
   type AccessUser,
   type CanOptions,
   type CompanyRole,
+  type ProfileKind,
 } from '@/lib/access';
 import { clearAccessCache, readAccessCache, writeAccessCache } from '@/lib/accessCache';
 
@@ -29,6 +30,10 @@ interface MeResponse {
   permissions: AccessGrant[];
   isAdmin?: boolean;
   session?: { sessionId?: string } | null;
+  /** Preferred source of truth — derived from linked Staff/Maid/Client asset. */
+  profileKind?: ProfileKind | null;
+  profile?: { id: string; name?: string; companyId: string } | null;
+  /** @deprecated Legacy shape kept for older clients; profileKind supersedes membership.role. */
   membership?: AccessMembership | null;
   company?: AccessCompany | null;
 }
@@ -41,6 +46,8 @@ interface AccessContextValue {
   isAdmin: boolean;
   membership: AccessMembership | null;
   company: AccessCompany | null;
+  profileKind: ProfileKind | null;
+  /** @deprecated Use profileKind — kept for older UI that still says "role". */
   companyRole: CompanyRole | null;
   isCompanyStaff: boolean;
   can: (permission: string, options?: CanOptions) => boolean;
@@ -63,6 +70,7 @@ function toSnapshot(data: MeResponse): AccessSnapshot {
     sessionId:
       data.session?.sessionId ||
       (typeof window !== 'undefined' ? localStorage.getItem('sessionId') : null),
+    profileKind: data.profileKind || data.membership?.role || null,
     membership: data.membership || null,
     company: data.company || null,
   };
@@ -171,7 +179,8 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       isAdmin: Boolean(snapshot?.isAdmin),
       membership: snapshot?.membership || null,
       company: snapshot?.company || null,
-      companyRole: snapshot?.membership?.role || null,
+      profileKind: snapshot?.profileKind || null,
+      companyRole: snapshot?.profileKind || snapshot?.membership?.role || null,
       isCompanyStaff: checkCompanyStaff(snapshot),
       can: (permission, options) => canAccess(snapshot, permission, options),
       refresh,

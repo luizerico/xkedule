@@ -1,9 +1,11 @@
 const Company = require('../models/Company');
-const Membership = require('../models/Membership');
+const Staff = require('../models/assets/Staff');
+const Maid = require('../models/assets/Maid');
+const Client = require('../models/assets/Client');
 const User = require('../models/User');
-const { userIsAdminGroupMember } = require('../services/rbacService');
-const { resolveUserMembership } = require('../middleware/companyContext');
-const { STAFF_ROLES } = require('../constants/companyRoles');
+const Permission = require('../models/Permission');
+const { userIsAdminGroupMember, userHasPermission } = require('../services/rbacService');
+const { resolveUserCompanyContext } = require('../middleware/companyContext');
 const { sendError, sendServerError, ERROR_CODES } = require('../utils/httpErrors');
 const {
   parseListQuery,
@@ -11,8 +13,17 @@ const {
   paginatedResponse,
   textSearchOr,
 } = require('../utils/listQuery');
+const { recordAction } = require('../services/actionLogService');
 
 const COMPANY_SORT_FIELDS = new Set(['name', 'status', 'createdAt', 'updatedAt']);
+
+function auditFields(userId) {
+  return {
+    ownerId: userId,
+    createdBy: userId,
+    updatedBy: userId,
+  };
+}
 
 function presentCompany(company) {
   if (!company) return null;
@@ -22,18 +33,21 @@ function presentCompany(company) {
     name: doc.name,
     status: doc.status,
     timezone: doc.timezone,
+    kind: doc.kind || 'COMPANY',
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
 }
 
-function presentMembership(membership, user) {
-  const doc = typeof membership.toObject === 'function' ? membership.toObject() : membership;
+function presentLinkedProfile(profile, kind, user) {
+  const doc = typeof profile.toObject === 'function' ? profile.toObject() : profile;
   return {
     _id: doc._id,
+    kind,
     userId: doc.userId,
     companyId: doc.companyId,
-    role: doc.role,
+    name: doc.name,
+    active: doc.active,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
     user: user
@@ -45,6 +59,52 @@ function presentMembership(membership, user) {
         }
       : undefined,
   };
+}
+
+async function canAccessCompany(user, companyId) {
+  if (await userIsAdminGroupMember(user)) return true;
+  if (
+    await userHasPermission(user, 'COMPANY:VIEW', {
+      resourceId: companyId,
+      allowAnyInstance: true,
+    })
+  ) {
+    return true;
+  }
+  const resolved = await resolveUserCompanyContext(user._id);
+  return Boolean(resolved && String(resolved.company._id) === String(companyId));
+}
+
+async function canManageCompany(user, companyId) {
+  if (await userIsAdminGroupMember(user)) return true;
+  return userHasPermission(user, 'COMPANY:MANAGE', {
+    resourceId: companyId,
+    allowAnyInstance: true,
+  });
+}
+
+async function grantCompanyPermissions(userId, companyId, actions) {
+  const rows = actions.map((permission) => ({
+    principalType: 'USER',
+    principalId: userId,
+    resourceType: 'COMPANY',
+    resourceId: companyId,
+    target: String(companyId),
+    permission,
+  }));
+  for (const row of rows) {
+    await Permission.updateOne(
+      {
+        principalType: row.principalType,
+        principalId: row.principalId,
+        resourceType: row.resourceType,
+        resourceId: row.resourceId,
+        permission: row.permission,
+      },
+      { $set: row },
+      { upsert: true }
+    );
+  }
 }
 
 exports.createCompany = async (req, res) => {
@@ -61,30 +121,55 @@ exports.createCompany = async (req, res) => {
       name,
       timezone: timezone || 'UTC',
       status: status || 'ACTIVE',
+      ...auditFields(req.user._id),
     });
 
-    let membership = null;
+    let staff = null;
     if (ownerUserId) {
       const owner = await User.findById(ownerUserId);
       if (!owner) {
         await Company.findByIdAndDelete(company._id);
         return sendError(res, 404, 'Owner user not found.', ERROR_CODES.NOT_FOUND);
       }
-      const existing = await Membership.findOne({ userId: ownerUserId });
-      if (existing) {
+      const existingStaff = await Staff.findOne({ userId: ownerUserId });
+      if (existingStaff) {
         await Company.findByIdAndDelete(company._id);
-        return sendError(res, 409, 'User already belongs to a company.', ERROR_CODES.CONFLICT);
+        return sendError(res, 409, 'User already linked to a staff profile.', ERROR_CODES.CONFLICT);
       }
-      membership = await Membership.create({
-        userId: ownerUserId,
+      staff = await Staff.create({
+        name: owner.displayName || owner.username,
         companyId: company._id,
-        role: 'OWNER',
+        userId: ownerUserId,
+        active: true,
+        ...auditFields(req.user._id),
       });
+      await grantCompanyPermissions(ownerUserId, company._id, [
+        'VIEW',
+        'MANAGE',
+        'SCHEDULE',
+        'ASSOCIATE',
+        'REPORT',
+        'CHECK_IN',
+        'ADMIN',
+      ]);
     }
+
+    await recordAction({
+      method: req.method,
+      path: req.originalUrl || req.path,
+      action: 'company.create',
+      statusCode: 201,
+      username: req.user.username,
+      userId: req.user._id,
+      resourceType: 'COMPANY',
+      resourceId: company._id,
+      success: true,
+      meta: { name: company.name },
+    });
 
     res.status(201).json({
       company: presentCompany(company),
-      membership: membership ? presentMembership(membership) : null,
+      staff: staff ? presentLinkedProfile(staff, 'STAFF') : null,
     });
   } catch (error) {
     return sendServerError(res, error, 'Error creating company.');
@@ -101,7 +186,7 @@ exports.listCompanies = async (req, res) => {
     );
 
     if (!isAdmin) {
-      const resolved = await resolveUserMembership(req.user._id);
+      const resolved = await resolveUserCompanyContext(req.user._id);
       if (!resolved) {
         return res.status(200).json(
           paginatedResponse({
@@ -162,15 +247,10 @@ exports.listCompanies = async (req, res) => {
 exports.getCompany = async (req, res) => {
   try {
     const companyId = req.params.id;
-    const isAdmin = await userIsAdminGroupMember(req.user);
-    const resolved = await resolveUserMembership(req.user._id);
-
-    if (!isAdmin) {
-      if (!resolved || String(resolved.company._id) !== String(companyId)) {
-        return sendError(res, 403, 'Forbidden: cannot access another company.', {
-          code: 'FORBIDDEN',
-        });
-      }
+    if (!(await canAccessCompany(req.user, companyId))) {
+      return sendError(res, 403, 'Forbidden: cannot access another company.', {
+        code: 'FORBIDDEN',
+      });
     }
 
     const company = await Company.findById(companyId).lean();
@@ -187,33 +267,26 @@ exports.getCompany = async (req, res) => {
 exports.updateCompany = async (req, res) => {
   try {
     const companyId = req.validated?.id || req.params.id;
-    const isAdmin = await userIsAdminGroupMember(req.user);
-    const resolved = await resolveUserMembership(req.user._id);
-
-    if (!isAdmin) {
-      if (!resolved || String(resolved.company._id) !== String(companyId)) {
-        return sendError(res, 403, 'Forbidden: cannot update another company.', {
-          code: 'FORBIDDEN',
-        });
-      }
-      if (!STAFF_ROLES.includes(resolved.membership.role)) {
-        return sendError(res, 403, 'Forbidden: requires OWNER or STAFF role.', {
-          code: 'FORBIDDEN',
-        });
-      }
+    if (!(await canManageCompany(req.user, companyId))) {
+      return sendError(res, 403, 'Forbidden: cannot update this company.', {
+        code: 'FORBIDDEN',
+      });
     }
 
-    const updates = {};
+    const updates = { updatedBy: req.user._id };
     for (const key of ['name', 'timezone', 'status']) {
       if (Object.prototype.hasOwnProperty.call(req.validated || {}, key)) {
         updates[key] = req.validated[key];
       }
     }
 
-    // Non-admins cannot suspend via this path unless they are OWNER — status changes by staff ok for ACTIVE only? Allow OWNER/STAFF to edit name/timezone; only admin or OWNER can set status.
+    const isAdmin = await userIsAdminGroupMember(req.user);
     if ('status' in updates && !isAdmin) {
-      if (resolved.membership.role !== 'OWNER') {
-        return sendError(res, 403, 'Forbidden: only OWNER or platform admin can change status.', {
+      const hasAdmin = await userHasPermission(req.user, 'COMPANY:ADMIN', {
+        resourceId: companyId,
+      });
+      if (!hasAdmin) {
+        return sendError(res, 403, 'Forbidden: only company ADMIN or platform admin can change status.', {
           code: 'FORBIDDEN',
         });
       }
@@ -230,60 +303,55 @@ exports.updateCompany = async (req, res) => {
   }
 };
 
+/** List linked Staff / Maid / Client profiles for a company. */
 exports.listMembers = async (req, res) => {
   try {
     const companyId = req.params.id;
-    const isAdmin = await userIsAdminGroupMember(req.user);
-    const resolved = await resolveUserMembership(req.user._id);
-
-    if (!isAdmin) {
-      if (!resolved || String(resolved.company._id) !== String(companyId)) {
-        return sendError(res, 403, 'Forbidden: cannot list members of another company.', {
-          code: 'FORBIDDEN',
-        });
-      }
-      if (!STAFF_ROLES.includes(resolved.membership.role)) {
-        return sendError(res, 403, 'Forbidden: requires OWNER or STAFF role.', {
-          code: 'FORBIDDEN',
-        });
-      }
+    if (!(await canAccessCompany(req.user, companyId))) {
+      return sendError(res, 403, 'Forbidden: cannot list members of another company.', {
+        code: 'FORBIDDEN',
+      });
     }
 
-    const memberships = await Membership.find({ companyId }).sort({ createdAt: 1 }).lean();
-    const userIds = memberships.map((m) => m.userId);
+    const [staffRows, maidRows, clientRows] = await Promise.all([
+      Staff.find({ companyId }).lean(),
+      Maid.find({ companyId }).lean(),
+      Client.find({ companyId }).lean(),
+    ]);
+
+    const profiles = [
+      ...staffRows.map((p) => ({ ...p, kind: 'STAFF' })),
+      ...maidRows.map((p) => ({ ...p, kind: 'MAID' })),
+      ...clientRows.map((p) => ({ ...p, kind: 'CLIENT' })),
+    ];
+
+    const userIds = profiles.map((p) => p.userId).filter(Boolean);
     const users = await User.find({ _id: { $in: userIds } })
       .select('username email displayName')
       .lean();
     const byId = new Map(users.map((u) => [String(u._id), u]));
 
     res.status(200).json({
-      items: memberships.map((m) => presentMembership(m, byId.get(String(m.userId)))),
+      items: profiles.map((p) => presentLinkedProfile(p, p.kind, byId.get(String(p.userId)))),
     });
   } catch (error) {
     return sendServerError(res, error, 'Error listing company members.');
   }
 };
 
+/**
+ * Link a user as Staff for the company (ASSOCIATE).
+ * Body: { userId | email, name? }
+ */
 exports.addMember = async (req, res) => {
   try {
-    const { companyId, role, userId, email } = req.validated;
-    const isAdmin = await userIsAdminGroupMember(req.user);
-    const resolved = await resolveUserMembership(req.user._id);
-
-    if (!isAdmin) {
-      if (!resolved || String(resolved.company._id) !== String(companyId)) {
-        return sendError(res, 403, 'Forbidden: cannot add members to another company.', {
-          code: 'FORBIDDEN',
-        });
-      }
-      if (!STAFF_ROLES.includes(resolved.membership.role)) {
-        return sendError(res, 403, 'Forbidden: requires OWNER or STAFF role.', {
-          code: 'FORBIDDEN',
-        });
-      }
-      // Only OWNER can grant OWNER
-      if (role === 'OWNER' && resolved.membership.role !== 'OWNER') {
-        return sendError(res, 403, 'Forbidden: only OWNER can assign OWNER role.', {
+    const { companyId, userId, email, name } = req.validated;
+    if (!(await canManageCompany(req.user, companyId))) {
+      const canAssociate = await userHasPermission(req.user, 'COMPANY:ASSOCIATE', {
+        resourceId: companyId,
+      });
+      if (!canAssociate) {
+        return sendError(res, 403, 'Forbidden: cannot add staff to this company.', {
           code: 'FORBIDDEN',
         });
       }
@@ -305,68 +373,103 @@ exports.addMember = async (req, res) => {
       return sendError(res, 404, 'User not found.', ERROR_CODES.NOT_FOUND);
     }
 
-    const existing = await Membership.findOne({ userId: user._id });
+    const existing = await Staff.findOne({ userId: user._id });
     if (existing) {
       if (String(existing.companyId) === String(companyId)) {
-        return sendError(res, 409, 'User is already a member of this company.', ERROR_CODES.CONFLICT);
+        return sendError(res, 409, 'User is already staff of this company.', ERROR_CODES.CONFLICT);
       }
-      return sendError(res, 409, 'User already belongs to another company.', ERROR_CODES.CONFLICT);
+      return sendError(res, 409, 'User already linked to another company staff profile.', ERROR_CODES.CONFLICT);
     }
 
-    const membership = await Membership.create({
-      userId: user._id,
+    const staff = await Staff.create({
+      name: name || user.displayName || user.username,
       companyId,
-      role,
+      userId: user._id,
+      active: true,
+      ...auditFields(req.user._id),
+    });
+
+    await grantCompanyPermissions(user._id, companyId, [
+      'VIEW',
+      'MANAGE',
+      'SCHEDULE',
+      'ASSOCIATE',
+      'REPORT',
+      'CHECK_IN',
+    ]);
+
+    await recordAction({
+      method: req.method,
+      path: req.originalUrl || req.path,
+      action: 'company.associate_staff',
+      statusCode: 201,
+      username: req.user.username,
+      userId: req.user._id,
+      resourceType: 'STAFF',
+      resourceId: staff._id,
+      success: true,
+      meta: { companyId: String(companyId), linkedUserId: String(user._id) },
     });
 
     res.status(201).json({
-      membership: presentMembership(membership, user),
+      staff: presentLinkedProfile(staff, 'STAFF', user),
     });
   } catch (error) {
     if (error?.code === 11000) {
-      return sendError(res, 409, 'User already belongs to a company.', ERROR_CODES.CONFLICT);
+      return sendError(res, 409, 'User already linked as staff.', ERROR_CODES.CONFLICT);
     }
-    return sendServerError(res, error, 'Error adding company member.');
+    return sendServerError(res, error, 'Error adding company staff.');
   }
 };
 
 exports.removeMember = async (req, res) => {
   try {
     const companyId = req.params.id;
-    const membershipId = req.params.membershipId;
-    const isAdmin = await userIsAdminGroupMember(req.user);
-    const resolved = await resolveUserMembership(req.user._id);
-
-    if (!isAdmin) {
-      if (!resolved || String(resolved.company._id) !== String(companyId)) {
-        return sendError(res, 403, 'Forbidden: cannot remove members from another company.', {
-          code: 'FORBIDDEN',
-        });
-      }
-      if (resolved.membership.role !== 'OWNER') {
-        return sendError(res, 403, 'Forbidden: only OWNER can remove members.', {
-          code: 'FORBIDDEN',
-        });
-      }
+    const staffId = req.params.staffId || req.params.membershipId;
+    if (!(await canManageCompany(req.user, companyId))) {
+      return sendError(res, 403, 'Forbidden: cannot remove staff from this company.', {
+        code: 'FORBIDDEN',
+      });
     }
 
-    const membership = await Membership.findOne({ _id: membershipId, companyId });
-    if (!membership) {
-      return sendError(res, 404, 'Membership not found.', ERROR_CODES.NOT_FOUND);
+    const staff = await Staff.findOne({ _id: staffId, companyId });
+    if (!staff) {
+      return sendError(res, 404, 'Staff profile not found.', ERROR_CODES.NOT_FOUND);
     }
 
-    if (membership.role === 'OWNER') {
-      const ownerCount = await Membership.countDocuments({ companyId, role: 'OWNER' });
-      if (ownerCount <= 1) {
-        return sendError(res, 400, 'Cannot remove the last OWNER from the company.', {
-          code: 'VALIDATION',
-        });
-      }
+    const staffCount = await Staff.countDocuments({ companyId, active: true });
+    if (staffCount <= 1 && staff.active) {
+      return sendError(res, 400, 'Cannot remove the last active staff profile.', {
+        code: 'VALIDATION',
+      });
     }
 
-    await Membership.deleteOne({ _id: membership._id });
-    res.status(200).json({ message: 'Member removed.', membershipId });
+    if (staff.userId) {
+      await Permission.deleteMany({
+        principalType: 'USER',
+        principalId: staff.userId,
+        resourceType: 'COMPANY',
+        resourceId: companyId,
+      });
+    }
+
+    await Staff.deleteOne({ _id: staff._id });
+
+    await recordAction({
+      method: req.method,
+      path: req.originalUrl || req.path,
+      action: 'company.unlink_staff',
+      statusCode: 200,
+      username: req.user.username,
+      userId: req.user._id,
+      resourceType: 'STAFF',
+      resourceId: staff._id,
+      success: true,
+      meta: { companyId: String(companyId) },
+    });
+
+    res.status(200).json({ message: 'Staff removed.', staffId: staff._id });
   } catch (error) {
-    return sendServerError(res, error, 'Error removing company member.');
+    return sendServerError(res, error, 'Error removing company staff.');
   }
 };

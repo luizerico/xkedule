@@ -475,8 +475,8 @@ describe('API endpoints', () => {
         .post(`/api/groups/${groupId}/permissions`)
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          scopes: ['READ', 'WRITE'],
-          resourceType: 'DOCUMENT',
+          scopes: ['VIEW', 'MANAGE'],
+          resourceType: 'COMPANY',
           allObjects: true,
         });
       expect(setPermissions.status).toBe(200);
@@ -522,23 +522,21 @@ describe('API endpoints', () => {
       expect(addMember.status).toBe(200);
       expect(addMember.body.group.members.map(String)).toContain(String(secondaryUserId));
 
-      const survey = await request(app)
-        .post('/api/surveys')
+      const company = await request(app)
+        .post('/api/companies')
         .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Ops survey',
-          questions: [{ prompt: 'Ok?', type: 'yes_no' }],
-        });
-      expect(survey.status).toBe(201);
+        .send({ name: 'Ops Co' });
+      expect(company.status).toBe(201);
+      const companyId = company.body.company._id;
 
       const updatePermissions = await request(app)
         .post(`/api/groups/${groupId}/permissions`)
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          scopes: ['READ', 'WRITE'],
-          resourceType: 'SURVEY',
+          scopes: ['VIEW', 'MANAGE'],
+          resourceType: 'COMPANY',
           allObjects: false,
-          objects: [{ id: survey.body._id, label: 'Ops survey' }],
+          objects: [{ id: companyId, label: 'Ops Co' }],
         });
       expect(updatePermissions.status).toBe(200);
       expect(updatePermissions.headers.deprecation).toBe('true');
@@ -548,15 +546,15 @@ describe('API endpoints', () => {
       expect(updatePermissions.body.permissions).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            permission: 'READ',
-            target: 'Ops survey',
-            resourceType: 'SURVEY',
+            permission: 'VIEW',
+            target: 'Ops Co',
+            resourceType: 'COMPANY',
             resourceId: expect.anything(),
           }),
           expect.objectContaining({
-            permission: 'WRITE',
-            target: 'Ops survey',
-            resourceType: 'SURVEY',
+            permission: 'MANAGE',
+            target: 'Ops Co',
+            resourceType: 'COMPANY',
             resourceId: expect.anything(),
           }),
         ])
@@ -566,14 +564,14 @@ describe('API endpoints', () => {
         .post('/api/permissions/acl')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          resourceType: 'SURVEY',
+          resourceType: 'COMPANY',
           allObjects: false,
-          objects: [{ id: survey.body._id, label: 'Ops survey' }],
+          objects: [{ id: companyId, label: 'Ops Co' }],
           entries: [
             {
               principalType: 'USER',
               principalId: secondaryUserId,
-              scopes: ['READ'],
+              scopes: ['VIEW'],
             },
           ],
         });
@@ -583,7 +581,7 @@ describe('API endpoints', () => {
           expect.objectContaining({
             principalType: 'USER',
             principalId: String(secondaryUserId),
-            scopes: expect.arrayContaining(['READ']),
+            scopes: expect.arrayContaining(['VIEW']),
           }),
         ])
       );
@@ -603,31 +601,27 @@ describe('API endpoints', () => {
         .send({ name: 'scoped-ops' });
       const groupId = create.body._id;
 
-      const surveyA = await request(app)
-        .post('/api/surveys')
+      const companyA = await request(app)
+        .post('/api/companies')
         .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Survey A',
-          questions: [{ prompt: 'A?', type: 'yes_no' }],
-        });
-      const surveyB = await request(app)
-        .post('/api/surveys')
+        .send({ name: 'Company A' });
+      const companyB = await request(app)
+        .post('/api/companies')
         .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Survey B',
-          questions: [{ prompt: 'B?', type: 'yes_no' }],
-        });
-      expect(surveyA.status).toBe(201);
-      expect(surveyB.status).toBe(201);
+        .send({ name: 'Company B' });
+      expect(companyA.status).toBe(201);
+      expect(companyB.status).toBe(201);
+      const companyAId = companyA.body.company._id;
+      const companyBId = companyB.body.company._id;
 
       const grantA = await request(app)
         .post(`/api/groups/${groupId}/permissions`)
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          scopes: ['READ'],
-          resourceType: 'SURVEY',
+          scopes: ['VIEW'],
+          resourceType: 'COMPANY',
           allObjects: false,
-          objects: [{ id: surveyA.body._id, label: 'Survey A' }],
+          objects: [{ id: companyAId, label: 'Company A' }],
         });
       expect(grantA.status).toBe(200);
 
@@ -635,10 +629,10 @@ describe('API endpoints', () => {
         .post(`/api/groups/${groupId}/permissions`)
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          scopes: ['WRITE'],
-          resourceType: 'SURVEY',
+          scopes: ['MANAGE'],
+          resourceType: 'COMPANY',
           allObjects: false,
-          objects: [{ id: surveyB.body._id, label: 'Survey B' }],
+          objects: [{ id: companyBId, label: 'Company B' }],
         });
       expect(grantB.status).toBe(200);
       expect(grantB.headers.deprecation).toBe('true');
@@ -650,19 +644,19 @@ describe('API endpoints', () => {
       expect(listed.body.permissions).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            permission: 'READ',
+            permission: 'VIEW',
             resourceId: expect.anything(),
-            target: 'Survey A',
+            target: 'Company A',
           }),
           expect.objectContaining({
-            permission: 'WRITE',
+            permission: 'MANAGE',
             resourceId: expect.anything(),
-            target: 'Survey B',
+            target: 'Company B',
           }),
         ])
       );
       expect(
-        listed.body.permissions.filter((row) => String(row.resourceId) === String(surveyA.body._id))
+        listed.body.permissions.filter((row) => String(row.resourceId) === String(companyAId))
       ).toHaveLength(1);
     });
 
@@ -688,13 +682,13 @@ describe('API endpoints', () => {
       const badPermissions = await request(app)
         .post(`/api/groups/${groupId}/permissions`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ scopes: [], resourceType: 'SURVEY', allObjects: true });
+        .send({ scopes: [], resourceType: 'COMPANY', allObjects: true });
       expect(badPermissions.status).toBe(400);
 
       const identityDenied = await request(app)
         .post(`/api/groups/${groupId}/permissions`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ scopes: ['READ'], resourceType: 'USER', allObjects: true });
+        .send({ scopes: ['VIEW'], resourceType: 'USER', allObjects: true });
       expect(identityDenied.status).toBe(400);
     });
   });
@@ -779,47 +773,40 @@ describe('API endpoints', () => {
       expect(res.status).toBe(401);
     });
 
-    it('CRUD lifecycle works', async () => {
-      const create = await request(app)
-        .post('/api/assets')
+    it('CRUD lifecycle works via generic read/update/delete on a domain asset', async () => {
+      const created = await request(app)
+        .post('/api/companies')
         .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Billing Doc',
-          description: 'Invoices',
-          kind: 'DOCUMENT',
-        });
-      expect(create.status).toBe(201);
-      expect(create.body.ownerId).toBe(String(userId));
-      expect(create.body.createdBy).toBe(String(userId));
-      expect(create.body.updatedBy).toBe(String(userId));
-      expect(create.body.createdAt).toBeDefined();
-      expect(create.body.updatedAt).toBeDefined();
+        .send({ name: 'Generic Asset Co' });
+      expect(created.status).toBe(201);
+      expect(created.body.company.name).toBe('Generic Asset Co');
 
-      const list = await request(app)
-        .get('/api/assets')
-        .set('Authorization', `Bearer ${authToken}`);
-      expect(list.status).toBe(200);
-      expect(list.body).toHaveLength(1);
-
-      const assetId = create.body._id;
+      const assetId = created.body.company._id;
 
       const getOne = await request(app)
         .get(`/api/assets/${assetId}`)
         .set('Authorization', `Bearer ${authToken}`);
       expect(getOne.status).toBe(200);
+      expect(getOne.body.name).toBe('Generic Asset Co');
+      expect(getOne.body.kind).toBe('COMPANY');
 
       const update = await request(app)
         .put(`/api/assets/${assetId}`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ description: 'Updated invoices' });
+        .send({ description: 'Updated description' });
       expect(update.status).toBe(200);
-      expect(update.body.description).toBe('Updated invoices');
+      expect(update.body.description).toBe('Updated description');
       expect(update.body.updatedBy).toBe(String(userId));
 
       const remove = await request(app)
         .delete(`/api/assets/${assetId}`)
         .set('Authorization', `Bearer ${authToken}`);
       expect(remove.status).toBe(200);
+
+      const missing = await request(app)
+        .get(`/api/assets/${assetId}`)
+        .set('Authorization', `Bearer ${authToken}`);
+      expect(missing.status).toBe(404);
     });
 
     it('rejects create without name', async () => {
@@ -830,139 +817,20 @@ describe('API endpoints', () => {
       expect(res.status).toBe(400);
     });
 
-    it('rejects SURVEY kind on asset create without falling through', async () => {
-      const res = await request(app)
+    it('rejects generic asset creation for any kind — dedicated APIs are required', async () => {
+      const validKind = await request(app)
         .post('/api/assets')
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ name: 'via-assets-SURVEY', kind: 'SURVEY' });
-      expect(res.status).toBe(400);
-      expect(res.body.message).toMatch(/surveys API/i);
+        .send({ name: 'via-assets-COMPANY', kind: 'COMPANY' });
+      expect(validKind.status).toBe(400);
+      expect(validKind.body.message).toMatch(/dedicated APIs/i);
 
-      const invalid = await request(app)
+      const invalidKind = await request(app)
         .post('/api/assets')
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ name: 'via-assets-SURVEY_RESPONSE', kind: 'SURVEY_RESPONSE' });
-      expect(invalid.status).toBe(400);
-      expect(invalid.body.message).toMatch(/Invalid asset kind/i);
-    });
-  });
-
-  describe('Surveys', () => {
-    it('creates a survey, accepts answers, and visualizes response summary', async () => {
-      const create = await request(app)
-        .post('/api/surveys')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          name: 'Customer pulse',
-          description: 'Quick feedback',
-          questions: [
-            { prompt: 'How was the service?', type: 'text' },
-            { prompt: 'Would you recommend us?', type: 'yes_no' },
-            {
-              prompt: 'Favorite channel?',
-              type: 'multiple_choice',
-              options: ['Email', 'Chat', 'Phone'],
-            },
-          ],
-        });
-      expect(create.status).toBe(201);
-      expect(create.body.assetType).toBe('Survey');
-      expect(create.body.kind).toBe('SURVEY');
-      expect(create.body.questions).toHaveLength(3);
-      expect(create.body.createdBy).toBe(String(userId));
-
-      const surveyId = create.body._id;
-      const [textQ, yesNoQ, choiceQ] = create.body.questions;
-
-      const submit = await request(app)
-        .post(`/api/surveys/${surveyId}/responses`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          answers: [
-            { questionId: textQ.questionId, value: 'Great support' },
-            { questionId: yesNoQ.questionId, value: 'Yes' },
-            { questionId: choiceQ.questionId, value: 'Chat' },
-          ],
-        });
-      expect(submit.status).toBe(201);
-      expect(submit.body.assetType).toBe('SurveyResponse');
-      expect(submit.body.kind).toBe('SURVEY_RESPONSE');
-      expect(submit.body.surveyId).toBe(surveyId);
-
-      const results = await request(app)
-        .get(`/api/surveys/${surveyId}/responses`)
-        .set('Authorization', `Bearer ${authToken}`);
-      expect(results.status).toBe(200);
-      expect(results.body.responses).toHaveLength(1);
-      expect(results.body.summary.responseCount).toBe(1);
-      expect(results.body.summary.questions[1].counts.Yes).toBe(1);
-      expect(results.body.summary.questions[2].counts.Chat).toBe(1);
-    });
-
-    it('rejects surveys without questions', async () => {
-      const res = await request(app)
-        .post('/api/surveys')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({ name: 'Empty', questions: [] });
-      expect(res.status).toBe(400);
-    });
-
-    it('lists surveys with pagination, search, filter, and sort', async () => {
-      const created = [];
-      for (const name of ['Alpha searchmark', 'Beta other', 'Gamma searchmark']) {
-        const res = await request(app)
-          .post('/api/surveys')
-          .set('Authorization', `Bearer ${authToken}`)
-          .send({
-            name,
-            description: `${name} description`,
-            questions: [{ prompt: 'Q?', type: 'text' }],
-          });
-        expect(res.status).toBe(201);
-        created.push(res.body);
-      }
-
-      const listed = await request(app)
-        .get('/api/surveys')
-        .query({ search: 'searchmark', sort: 'name', order: 'asc', page: 1, limit: 10 })
-        .set('Authorization', `Bearer ${authToken}`);
-
-      expect(listed.status).toBe(200);
-      expect(listed.body).toMatchObject({
-        page: 1,
-        limit: 10,
-        sort: 'name',
-        order: 'asc',
-        search: 'searchmark',
-      });
-      expect(listed.body.total).toBeGreaterThanOrEqual(2);
-      expect(listed.body.items.every((s) => /searchmark/i.test(s.name))).toBe(true);
-      expect(listed.body.items.map((s) => s.name)).toEqual(
-        [...listed.body.items.map((s) => s.name)].sort((a, b) => a.localeCompare(b))
-      );
-
-      const pageOne = await request(app)
-        .get('/api/surveys')
-        .query({ search: 'searchmark', sort: 'name', order: 'asc', page: 1, limit: 1 })
-        .set('Authorization', `Bearer ${authToken}`);
-      expect(pageOne.status).toBe(200);
-      expect(pageOne.body.items).toHaveLength(1);
-      expect(pageOne.body.totalPages).toBeGreaterThanOrEqual(2);
-
-      const filtered = await request(app)
-        .get('/api/surveys')
-        .query({ createdBy: String(userId), limit: 50 })
-        .set('Authorization', `Bearer ${authToken}`);
-      expect(filtered.status).toBe(200);
-      expect(filtered.body.filters.createdBy).toBe(String(userId));
-      expect(filtered.body.items.length).toBeGreaterThanOrEqual(3);
-      expect(
-        filtered.body.items.every((s) => String(s.createdBy?._id || s.createdBy) === String(userId))
-      ).toBe(true);
-
-      created.forEach((survey) => {
-        expect(survey._id).toBeTruthy();
-      });
+        .send({ name: 'via-assets-UNKNOWN', kind: 'UNKNOWN' });
+      expect(invalidKind.status).toBe(400);
+      expect(invalidKind.body.message).toMatch(/Invalid asset kind/i);
     });
   });
 });

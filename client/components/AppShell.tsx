@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import AppNav from '@/components/AppNav';
 import { useTheme } from '@/components/ThemeProvider';
+import LoginNotificationsModal from '@/components/LoginNotificationsModal';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const { preferences, setPreferences } = useTheme();
@@ -22,6 +23,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[var(--background)]">
       <AppNav />
+      <LoginNotificationsModal />
       <main
         className={`min-h-screen px-4 py-6 pt-20 transition-[margin] duration-200 ease-out md:px-8 md:py-8 md:pt-8 ${
           collapsed ? 'md:ml-14' : 'md:ml-64'

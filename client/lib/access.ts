@@ -3,7 +3,14 @@
  * Identity resources (USER/GROUP/LOG) use isAdmin; assets use permission rows.
  */
 
-export type AccessAction = 'READ' | 'WRITE' | 'CREATE' | 'DELETE' | 'ADMIN';
+export type AccessAction =
+  | 'VIEW'
+  | 'MANAGE'
+  | 'SCHEDULE'
+  | 'ASSOCIATE'
+  | 'REPORT'
+  | 'CHECK_IN'
+  | 'ADMIN';
 
 export interface AccessGrant {
   resourceType: string;
@@ -19,12 +26,16 @@ export interface AccessUser {
   displayName?: string;
   roleId?: string | null;
   isVerified?: boolean;
+  isLocked?: boolean;
   lastLoginAt?: string | null;
   googleId?: string | null;
   groups?: Array<{ _id: string; name: string }>;
 }
 
-export type CompanyRole = 'OWNER' | 'STAFF' | 'MAID' | 'CLIENT';
+export type ProfileKind = 'STAFF' | 'MAID' | 'CLIENT';
+
+/** @deprecated Use ProfileKind — kept for older UI that still says "role". */
+export type CompanyRole = ProfileKind | 'OWNER';
 
 export interface AccessMembership {
   id: string;
@@ -47,33 +58,42 @@ export interface AccessSnapshot {
   sessionId: string | null;
   membership?: AccessMembership | null;
   company?: AccessCompany | null;
+  profileKind?: ProfileKind | null;
 }
 
 export interface CanOptions {
   resourceId?: string | null;
   /** Match list endpoints: any instance grant counts when no resourceId. */
   allowAnyInstance?: boolean;
-  /** Match CREATE: only class-wide grants (target * / no resourceId). */
+  /** Match MANAGE class-wide grants (target * / no resourceId). */
   classWideOnly?: boolean;
 }
 
 const IDENTITY_TYPES = new Set(['USER', 'GROUP', 'LOG']);
-const STAFF_ROLES = new Set(['OWNER', 'STAFF']);
+const STAFF_KINDS = new Set(['STAFF', 'OWNER']);
 
-/** True when the user has OWNER or STAFF company membership. */
+/** True when the user has a staff profile or company schedule/manage grants. */
 export function isCompanyStaff(snapshot: AccessSnapshot | null | undefined): boolean {
-  const role = snapshot?.membership?.role;
-  return Boolean(role && STAFF_ROLES.has(role));
+  if (!snapshot) return false;
+  const kind = snapshot.profileKind || snapshot.membership?.role;
+  if (kind && STAFF_KINDS.has(kind)) return true;
+  return (
+    canAccess(snapshot, 'COMPANY:SCHEDULE', { allowAnyInstance: true }) ||
+    canAccess(snapshot, 'COMPANY:MANAGE', { allowAnyInstance: true })
+  );
 }
 
-/** True when the user has the given company role (or any of the listed roles). */
+/** True when the user has the given profile kind (or any of the listed). */
 export function hasCompanyRole(
   snapshot: AccessSnapshot | null | undefined,
   ...roles: CompanyRole[]
 ): boolean {
-  const role = snapshot?.membership?.role;
-  if (!role) return false;
-  return roles.includes(role);
+  const kind = (snapshot?.profileKind || snapshot?.membership?.role) as CompanyRole | null | undefined;
+  if (!kind) return false;
+  if (roles.includes(kind)) return true;
+  // OWNER was legacy; treat STAFF as matching OWNER checks that meant "staff ops".
+  if (kind === 'STAFF' && roles.includes('OWNER')) return true;
+  return false;
 }
 
 function isClassWide(grant: AccessGrant): boolean {
@@ -113,7 +133,7 @@ function collectGrantedActions(
 
 function actionIsAllowed(requiredAction: string, granted: Set<string>): boolean {
   if (granted.has('ADMIN') || granted.has(requiredAction)) return true;
-  return requiredAction === 'CREATE' && granted.has('WRITE');
+  return false;
 }
 
 export function parsePermissionString(

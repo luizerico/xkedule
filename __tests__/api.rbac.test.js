@@ -142,36 +142,32 @@ describe('RBAC admin full access', () => {
       .post(`/api/groups/${groupId}/permissions`)
       .set(auth)
       .send({
-        scopes: ['READ', 'WRITE', 'CREATE', 'DELETE'],
-        resourceType: 'DOCUMENT',
+        scopes: ['VIEW', 'MANAGE'],
+        resourceType: 'COMPANY',
         allObjects: true,
       });
     expect(setPermissions.status).toBe(200);
 
     const createAsset = await request(app)
-      .post('/api/assets')
+      .post('/api/companies')
       .set(auth)
-      .send({
-        name: 'Policy Document',
-        description: 'Admin-managed asset',
-        kind: 'DOCUMENT',
-      });
+      .send({ name: 'Policy Co' });
     expect(createAsset.status).toBe(201);
-    expect(String(createAsset.body.ownerId)).toBe(String(adminUser._id));
-    expect(String(createAsset.body.createdBy)).toBe(String(adminUser._id));
+    expect(createAsset.body.company.name).toBe('Policy Co');
+    const assetId = createAsset.body.company._id;
 
     const listAssets = await request(app).get('/api/assets').set(auth);
     expect(listAssets.status).toBe(200);
-    expect(listAssets.body).toHaveLength(1);
+    expect(listAssets.body.some((row) => String(row._id) === String(assetId))).toBe(true);
 
     const updateAsset = await request(app)
-      .put(`/api/assets/${createAsset.body._id}`)
+      .put(`/api/assets/${assetId}`)
       .set(auth)
       .send({ description: 'Updated by admin' });
     expect(updateAsset.status).toBe(200);
 
     const deleteAsset = await request(app)
-      .delete(`/api/assets/${createAsset.body._id}`)
+      .delete(`/api/assets/${assetId}`)
       .set(auth);
     expect(deleteAsset.status).toBe(200);
 
@@ -216,7 +212,7 @@ describe('RBAC admin full access', () => {
     const createAsset = await request(app)
       .post('/api/assets')
       .set(auth)
-      .send({ name: 'Blocked' });
+      .send({ name: 'Blocked', kind: 'COMPANY' });
     expect(createAsset.status).toBe(403);
     expect(createAsset.body).toMatchObject({
       code: 'FORBIDDEN',
@@ -225,30 +221,32 @@ describe('RBAC admin full access', () => {
     expect(createAsset.body.error).toBeUndefined();
   });
 
-  it('limits a group to SURVEY objects without DOCUMENT access', async () => {
-    const Group = require('../api/models/Group');
+  it('limits a group to COMPANY:VIEW without MANAGE access', async () => {
+    const Company = require('../api/models/assets/Company');
     const { replaceGroupPermissions } = require('../api/services/rbacService');
 
-    const surveyGroup = await Group.create({
-      name: 'survey-only',
-      description: 'Can manage surveys only',
+    const scopedGroup = await Group.create({
+      name: 'company-viewers',
+      description: 'Can view companies only',
       members: [viewerUser._id],
     });
 
-    await replaceGroupPermissions(surveyGroup._id, [
+    const targetCompany = await Company.create({
+      name: 'Scoped Co',
+      status: 'ACTIVE',
+      timezone: 'UTC',
+      ownerId: adminUser._id,
+      createdBy: adminUser._id,
+      updatedBy: adminUser._id,
+    });
+
+    await replaceGroupPermissions(scopedGroup._id, [
       {
-        groupId: surveyGroup._id,
-        resourceType: 'SURVEY',
+        groupId: scopedGroup._id,
+        resourceType: 'COMPANY',
         target: '*',
         resourceId: null,
-        permission: 'READ',
-      },
-      {
-        groupId: surveyGroup._id,
-        resourceType: 'SURVEY',
-        target: '*',
-        resourceId: null,
-        permission: 'CREATE',
+        permission: 'VIEW',
       },
     ]);
 
@@ -260,29 +258,15 @@ describe('RBAC admin full access', () => {
 
     const assets = await request(app).get('/api/assets').set(auth);
     expect(assets.status).toBe(200);
-    // May see surveys they can access, but not other asset kinds they were never granted.
-    expect(assets.body.every((row) => row.kind === 'SURVEY')).toBe(true);
+    expect(assets.body.some((row) => String(row._id) === String(targetCompany._id))).toBe(true);
+    // May see the companies they can view, but not other asset kinds they were never granted.
+    expect(assets.body.every((row) => row.kind === 'COMPANY')).toBe(true);
 
-    const createDoc = await request(app)
-      .post('/api/assets')
+    const updateDenied = await request(app)
+      .put(`/api/assets/${targetCompany._id}`)
       .set(auth)
-      .send({ name: 'Secret doc', kind: 'DOCUMENT' });
-    expect(createDoc.status).toBe(403);
-
-    const createSurvey = await request(app)
-      .post('/api/surveys')
-      .set(auth)
-      .send({
-        name: 'Scoped survey',
-        questions: [{ prompt: 'Ok?', type: 'yes_no' }],
-      });
-    expect(createSurvey.status).toBe(201);
-    expect(createSurvey.body.questions).toHaveLength(1);
-    expect(createSurvey.body.assetType).toBe('Survey');
-
-    const listSurveys = await request(app).get('/api/surveys').set(auth);
-    expect(listSurveys.status).toBe(200);
-    expect(listSurveys.body.items.some((s) => s.name === 'Scoped survey')).toBe(true);
+      .send({ description: 'Nope' });
+    expect(updateDenied.status).toBe(403);
   });
 
   it('keeps full permissions after re-running admin bootstrap', async () => {
@@ -325,15 +309,15 @@ describe('RBAC admin full access', () => {
 
     await Permission.collection.insertOne({
       groupId: group._id,
-      resourceType: 'SURVEY',
+      resourceType: 'COMPANY',
       target: '*',
       resourceId: null,
-      permission: 'READ',
+      permission: 'VIEW',
       createdAt: new Date(),
       updatedAt: new Date(),
     });
 
-    const before = await userHasPermission(viewerUser, 'SURVEY:READ');
+    const before = await userHasPermission(viewerUser, 'COMPANY:VIEW');
     expect(before).toBe(false);
 
     const result = await migratePermissionPrincipals();
@@ -342,21 +326,21 @@ describe('RBAC admin full access', () => {
     const normalized = await Permission.findOne({
       principalType: 'GROUP',
       principalId: group._id,
-      resourceType: 'SURVEY',
-      permission: 'READ',
+      resourceType: 'COMPANY',
+      permission: 'VIEW',
     });
     expect(normalized).toBeTruthy();
 
-    const after = await userHasPermission(viewerUser, 'SURVEY:READ');
+    const after = await userHasPermission(viewerUser, 'COMPANY:VIEW');
     expect(after).toBe(true);
   });
 
   it('deletes irreparable legacy rows with no groupId to promote', async () => {
     const insert = await Permission.collection.insertOne({
-      resourceType: 'DOCUMENT',
+      resourceType: 'COMPANY',
       target: '*',
       resourceId: null,
-      permission: 'READ',
+      permission: 'VIEW',
       createdAt: new Date(),
       updatedAt: new Date(),
     });

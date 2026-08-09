@@ -64,7 +64,8 @@ function formatMoney(amount: number, currency: string) {
 }
 
 export default function HoursReportPage() {
-  const { isCompanyStaff } = useAccess();
+  const { isCompanyStaff, isAdmin } = useAccess();
+  const canViewReport = isCompanyStaff || isAdmin;
 
   const [from, setFrom] = useState(() => toDateInputValue(startOfMonth()));
   const [to, setTo] = useState(() => toDateInputValue(endOfMonth()));
@@ -115,17 +116,19 @@ export default function HoursReportPage() {
   };
 
   useEffect(() => {
-    if (!isCompanyStaff) return;
+    if (!canViewReport) return;
     void loadOptions();
     void runReport();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- initial staff load only
-  }, [isCompanyStaff]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- initial staff/admin load only
+  }, [canViewReport]);
 
-  if (!isCompanyStaff) {
+  if (!canViewReport) {
     return (
       <div className="mx-auto max-w-3xl space-y-4">
         <Breadcrumbs items={[{ label: 'Home', href: '/' }, { label: 'Hours report' }]} />
-        <p className="text-sm text-[var(--muted)]">Hours reports are available to company staff.</p>
+        <p className="text-sm text-[var(--muted)]">
+          Hours reports are available to company staff and administrators.
+        </p>
       </div>
     );
   }

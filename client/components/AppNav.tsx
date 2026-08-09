@@ -26,7 +26,6 @@ type NavItem = {
 
 type NavIconName =
   | 'home'
-  | 'surveys'
   | 'admin'
   | 'users'
   | 'groups'
@@ -47,7 +46,6 @@ type NavIconName =
 
 const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/': 'home',
-  '/surveys': 'surveys',
   '/admin': 'admin',
   '/admin/users': 'users',
   '/admin/groups': 'groups',
@@ -56,6 +54,7 @@ const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/admin/logs': 'logs',
   '/admin/reports': 'reports',
   '/admin/company': 'company',
+  '/admin/companies': 'company',
   '/maids': 'maids',
   '/clients': 'clients',
   '/localities': 'localities',
@@ -85,14 +84,6 @@ function NavIcon({ name, className = 'h-5 w-5' }: { name: NavIconName; className
         <svg {...common}>
           <path {...stroke} d="M3 10.5 12 3l9 7.5" />
           <path {...stroke} d="M5 9.5V20h14V9.5" />
-        </svg>
-      );
-    case 'surveys':
-      return (
-        <svg {...common}>
-          <path {...stroke} d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-          <path {...stroke} d="M14 2v6h6" />
-          <path {...stroke} d="M8 13h8M8 17h5" />
         </svg>
       );
     case 'admin':
@@ -273,22 +264,18 @@ const links: NavItem[] = [
     visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
   },
   {
-    href: '/surveys',
-    label: 'Surveys',
-    visible: (can) => can('SURVEY:READ', { allowAnyInstance: true }),
-  },
-  {
     href: '/admin',
     label: 'Admin',
-    visible: (can, isAdmin) =>
-      isAdmin ||
-      can('SURVEY:READ', { allowAnyInstance: true }) ||
-      can('USER:READ') ||
-      can('GROUP:READ') ||
-      can('LOG:READ'),
+    visible: (_c, isAdmin) => isAdmin,
   },
   { href: '/admin/users', label: 'Users', indent: true, visible: (_c, isAdmin) => isAdmin },
   { href: '/admin/groups', label: 'Groups', indent: true, visible: (_c, isAdmin) => isAdmin },
+  {
+    href: '/admin/companies',
+    label: 'Companies',
+    indent: true,
+    visible: (_c, isAdmin) => isAdmin,
+  },
   {
     href: '/admin/permissions',
     label: 'Permissions',
@@ -299,8 +286,8 @@ const links: NavItem[] = [
     href: '/admin/sessions',
     label: 'Sessions',
     indent: true,
-    // Any signed-in user can list/disconnect their own sessions.
-    visible: () => true,
+    // Session management is admin-only (other users manage sessions from Account).
+    visible: (_c, isAdmin) => isAdmin,
   },
   { href: '/admin/logs', label: 'Logs', indent: true, visible: (_c, isAdmin) => isAdmin },
   {

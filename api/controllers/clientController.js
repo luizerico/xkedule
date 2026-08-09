@@ -1,6 +1,6 @@
-const ClientProfile = require('../models/ClientProfile');
-const Locality = require('../models/Locality');
-const Membership = require('../models/Membership');
+const Client = require('../models/assets/Client');
+const Locality = require('../models/assets/Locality');
+const User = require('../models/User');
 const { sendError, sendServerError, ERROR_CODES } = require('../utils/httpErrors');
 const {
   parseListQuery,
@@ -10,8 +10,13 @@ const {
   escapeRegex,
 } = require('../utils/listQuery');
 const { assertSameCompany } = require('../middleware/companyContext');
+const { recordAction } = require('../services/actionLogService');
 
-const CLIENT_SORT_FIELDS = new Set(['displayName', 'active', 'createdAt', 'updatedAt']);
+const CLIENT_SORT_FIELDS = new Set(['name', 'active', 'createdAt', 'updatedAt']);
+
+function normalizeSortField(value) {
+  return value === 'displayName' ? 'name' : value;
+}
 
 function presentClient(client) {
   const doc = typeof client.toObject === 'function' ? client.toObject() : client;
@@ -19,7 +24,8 @@ function presentClient(client) {
     _id: doc._id,
     companyId: doc.companyId,
     userId: doc.userId,
-    displayName: doc.displayName,
+    name: doc.name,
+    displayName: doc.name,
     active: doc.active,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
@@ -27,37 +33,58 @@ function presentClient(client) {
 }
 
 async function findClientInCompany(clientId, companyId) {
-  const client = await ClientProfile.findById(clientId);
+  const client = await Client.findById(clientId);
   if (!client || !assertSameCompany(client.companyId, companyId)) {
     return null;
   }
   return client;
 }
 
+function logClientAction(req, action, client, meta = {}) {
+  return recordAction({
+    method: req.method,
+    path: req.originalUrl || req.path,
+    action,
+    statusCode: 200,
+    username: req.user?.username,
+    userId: req.user?._id,
+    resourceType: 'CLIENT',
+    resourceId: client?._id,
+    success: true,
+    ipAddress: req.ip,
+    userAgent: req.get?.('user-agent'),
+    meta: {
+      companyId: String(req.companyId || ''),
+      ...meta,
+    },
+  });
+}
+
 exports.listClients = async (req, res) => {
   try {
     const { page: rawPage, limit, sortField, sortOrder, orderLabel } = parseListQuery(
-      req.query,
+      { ...req.query, sort: normalizeSortField(req.query.sort) },
       CLIENT_SORT_FIELDS,
-      'displayName'
+      'name'
     );
 
     const filter = { companyId: req.companyId };
-    const qOr = textSearchOr(['displayName'], req.query.q);
+    const qOr = textSearchOr(['name'], req.query.q);
     if (qOr) filter.$or = qOr;
     if (req.query.active === 'true' || req.query.active === 'false') {
       filter.active = req.query.active === 'true';
     }
-    if (req.query.displayName) {
-      filter.displayName = {
-        $regex: escapeRegex(String(req.query.displayName).trim()),
+    const nameQuery = req.query.name || req.query.displayName;
+    if (nameQuery) {
+      filter.name = {
+        $regex: escapeRegex(String(nameQuery).trim()),
         $options: 'i',
       };
     }
 
-    const total = await ClientProfile.countDocuments(filter);
+    const total = await Client.countDocuments(filter);
     const { page, skip } = clampPage(rawPage, total, limit);
-    const items = await ClientProfile.find(filter)
+    const items = await Client.find(filter)
       .sort({ [sortField]: sortOrder, _id: sortOrder })
       .skip(skip)
       .limit(limit)
@@ -95,23 +122,32 @@ exports.getClient = async (req, res) => {
 
 exports.createClient = async (req, res) => {
   try {
-    const { displayName, userId, active } = req.validated;
+    const { name, userId, active } = req.validated;
 
     if (userId) {
-      const membership = await Membership.findOne({ userId, companyId: req.companyId });
-      if (!membership) {
-        return sendError(res, 400, 'Linked user must be a member of this company.', {
-          code: 'VALIDATION',
-        });
+      const user = await User.findById(userId).select('_id').lean();
+      if (!user) {
+        return sendError(res, 400, 'Linked user was not found.', { code: 'VALIDATION' });
       }
     }
 
-    const client = await ClientProfile.create({
+    const client = await Client.create({
       companyId: req.companyId,
-      displayName,
+      name,
       userId: userId || null,
       active: active !== false,
+      ownerId: req.user._id,
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
     });
+
+    await logClientAction(req, 'client.create', client, {
+      name: client.name,
+      linkedUserId: userId ? String(userId) : null,
+    });
+    if (userId) {
+      await logClientAction(req, 'client.link_user', client, { userId: String(userId) });
+    }
 
     res.status(201).json({ client: presentClient(client) });
   } catch (error) {
@@ -129,24 +165,33 @@ exports.updateClient = async (req, res) => {
       return sendError(res, 404, 'Client not found.', ERROR_CODES.NOT_FOUND);
     }
 
+    const previousUserId = client.userId ? String(client.userId) : null;
+
     if ('userId' in req.validated && req.validated.userId) {
-      const membership = await Membership.findOne({
-        userId: req.validated.userId,
-        companyId: req.companyId,
-      });
-      if (!membership) {
-        return sendError(res, 400, 'Linked user must be a member of this company.', {
-          code: 'VALIDATION',
-        });
+      const user = await User.findById(req.validated.userId).select('_id').lean();
+      if (!user) {
+        return sendError(res, 400, 'Linked user was not found.', { code: 'VALIDATION' });
       }
     }
 
-    for (const key of ['displayName', 'active', 'userId']) {
+    for (const key of ['name', 'active', 'userId']) {
       if (Object.prototype.hasOwnProperty.call(req.validated, key)) {
         client[key] = req.validated[key];
       }
     }
+    client.updatedBy = req.user._id;
     await client.save();
+
+    await logClientAction(req, 'client.update', client, {});
+
+    const nextUserId = client.userId ? String(client.userId) : null;
+    if ('userId' in req.validated && nextUserId !== previousUserId) {
+      if (nextUserId) {
+        await logClientAction(req, 'client.link_user', client, { userId: nextUserId });
+      } else {
+        await logClientAction(req, 'client.unlink_user', client, { previousUserId });
+      }
+    }
 
     res.status(200).json({ client: presentClient(client) });
   } catch (error) {
@@ -164,7 +209,8 @@ exports.deleteClient = async (req, res) => {
       return sendError(res, 404, 'Client not found.', ERROR_CODES.NOT_FOUND);
     }
     await Locality.deleteMany({ clientId: client._id, companyId: req.companyId });
-    await ClientProfile.deleteOne({ _id: client._id });
+    await Client.deleteOne({ _id: client._id });
+    await logClientAction(req, 'client.delete', client, {});
     res.status(200).json({ message: 'Client deleted.', id: client._id });
   } catch (error) {
     return sendServerError(res, error, 'Error deleting client.');

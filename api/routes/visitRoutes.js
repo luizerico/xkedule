@@ -10,9 +10,8 @@ const {
   cancelVisit,
   deleteVisit,
 } = require('../controllers/visitController');
-const { protect } = require('../middleware/authMiddleware');
-const { requireCompany, requireCompanyRole } = require('../middleware/companyContext');
-const { STAFF_ROLES, COMPANY_ROLES } = require('../constants/companyRoles');
+const { protect, authorize } = require('../middleware/authMiddleware');
+const { requireCompany } = require('../middleware/companyContext');
 const { validate } = require('../middleware/validate');
 const {
   createVisitBody,
@@ -26,44 +25,25 @@ const {
 router.use(protect);
 router.use(requireCompany({ allowAdminOverride: true }));
 
-// All company roles can list/view (scoped in controller).
-router.get('/', requireCompanyRole(...COMPANY_ROLES), listVisits);
-router.get(
-  '/:id',
-  requireCompanyRole(...COMPANY_ROLES),
-  validate(paramObjectId('id', 'Visit id')),
-  getVisit
-);
+// Company context scopes visibility (staff see all; maid/client see own) — controller enforces it.
+router.get('/', listVisits);
+router.get('/:id', validate(paramObjectId('id', 'Visit id')), getVisit);
 
-router.post('/', requireCompanyRole(...STAFF_ROLES), validate(createVisitBody), createVisit);
-router.patch(
-  '/:id',
-  requireCompanyRole(...STAFF_ROLES),
-  validate(updateVisitBody),
-  updateVisit
-);
+router.post('/', authorize('COMPANY:SCHEDULE', { allowAnyInstance: true }), validate(createVisitBody), createVisit);
+router.patch('/:id', authorize('COMPANY:SCHEDULE', { allowAnyInstance: true }), validate(updateVisitBody), updateVisit);
 router.delete(
   '/:id',
-  requireCompanyRole(...STAFF_ROLES),
+  authorize('COMPANY:SCHEDULE', { allowAnyInstance: true }),
   validate(paramObjectId('id', 'Visit id')),
   deleteVisit
 );
 
-router.post(
-  '/:id/check-in',
-  requireCompanyRole(...STAFF_ROLES, 'MAID'),
-  validate(checkInVisitBody),
-  checkInVisit
-);
-router.post(
-  '/:id/check-out',
-  requireCompanyRole(...STAFF_ROLES, 'MAID'),
-  validate(checkOutVisitBody),
-  checkOutVisit
-);
+// Check-in/out are allowed for staff, or the assigned maid — controller checks access.
+router.post('/:id/check-in', validate(checkInVisitBody), checkInVisit);
+router.post('/:id/check-out', validate(checkOutVisitBody), checkOutVisit);
 router.post(
   '/:id/cancel',
-  requireCompanyRole(...STAFF_ROLES),
+  authorize('COMPANY:SCHEDULE', { allowAnyInstance: true }),
   validate(cancelVisitBody),
   cancelVisit
 );

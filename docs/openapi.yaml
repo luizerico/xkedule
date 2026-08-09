@@ -2,14 +2,16 @@ openapi: 3.0.3
 info:
   title: Projects RBAC API
   description: |
-    REST API for authentication, groups, membership, RBAC policies, protected assets,
+    REST API for authentication, groups, RBAC policies, domain-asset permissions,
     and multi-company maid SaaS domain APIs (companies, maids, clients, localities,
     visits, notifications, hours reports).
 
-    Tenant data is scoped by `companyId`. Domain routes use Membership roles
-    (`OWNER`, `STAFF`, `MAID`, `CLIENT`) via `requireCompany` / `requireCompanyRole`.
-    Platform admins (`admin` group) create companies and may oversee tenants;
-    company users never see other tenants.
+    Tenant data is scoped by `companyId`. Domain routes derive company context from
+    a linked Staff/Maid/Client asset profile (`profileKind`) via `requireCompany`.
+    Permissions are domain actions (`VIEW`, `MANAGE`, `SCHEDULE`, `ASSOCIATE`,
+    `REPORT`, `CHECK_IN`, `ADMIN`) on `COMPANY`/`CLIENT`/`STAFF`/`MAID`/`LOCALITY`
+    resource types. Platform admins (`admin` group) create companies and may
+    oversee tenants; company users never see other tenants.
 
     Import this file into Postman (**Import → File**), Insomnia, Thunder Client, or any OpenAPI 3 tool.
   version: 1.1.0
@@ -32,7 +34,6 @@ tags:
   - name: Groups
   - name: Permissions
   - name: Assets
-  - name: Surveys
   - name: Logs
   - name: Companies
   - name: Maids
@@ -80,6 +81,9 @@ components:
         isVerified:
           type: boolean
           description: When false, login and session use are rejected (NOT_VERIFIED).
+        isLocked:
+          type: boolean
+          description: When true, login and session use are rejected regardless of verification.
         lastLoginAt:
           type: string
           format: date-time
@@ -291,11 +295,11 @@ components:
           type: array
           items:
             type: string
-            enum: [READ, WRITE, CREATE, DELETE, ADMIN]
-          example: [READ, WRITE]
+            enum: [VIEW, MANAGE, SCHEDULE, ASSOCIATE, REPORT, CHECK_IN, ADMIN]
+          example: [VIEW, MANAGE]
         resourceType:
           type: string
-          enum: [DOCUMENT, DASHBOARD, DATASET, SURVEY]
+          enum: [COMPANY, CLIENT, STAFF, MAID, LOCALITY]
         allObjects:
           type: boolean
           description: When true, grants class-wide (*) access for this group only.
@@ -319,7 +323,7 @@ components:
       properties:
         resourceType:
           type: string
-          enum: [DOCUMENT, DASHBOARD, DATASET, SURVEY]
+          enum: [COMPANY, CLIENT, STAFF, MAID, LOCALITY]
         allObjects:
           type: boolean
           description: When true, replaces class-wide (*) ACL rows for this resource type.
@@ -349,7 +353,7 @@ components:
                 type: array
                 items:
                   type: string
-                  enum: [READ, WRITE, CREATE, DELETE, ADMIN]
+                  enum: [VIEW, MANAGE, SCHEDULE, ASSOCIATE, REPORT, CHECK_IN, ADMIN]
 
     Permission:
       type: object
@@ -360,7 +364,7 @@ components:
           type: string
         resourceType:
           type: string
-          enum: [USER, GROUP, ASSET, DOCUMENT, DASHBOARD, DATASET, SURVEY]
+          enum: [USER, GROUP, LOG, COMPANY, CLIENT, STAFF, MAID, LOCALITY]
         resourceId:
           type: string
           nullable: true
@@ -368,25 +372,22 @@ components:
           type: string
         permission:
           type: string
-          enum: [READ, WRITE, CREATE, DELETE, ADMIN]
+          description: Legacy CRUD action names for USER/GROUP/LOG; domain action for asset resource types.
+          example: MANAGE
 
     AssetResource:
       type: object
+      description: Base envelope shared by domain asset subclasses (Company, Client, Staff, Maid, Locality).
       properties:
         _id:
           type: string
         name:
           type: string
-        description:
-          type: string
         ownerId:
           type: string
         kind:
           type: string
-          enum: [DOCUMENT, DASHBOARD, DATASET, SURVEY]
-        assetType:
-          type: string
-          enum: [Document, Dashboard, Dataset, Survey]
+          enum: [COMPANY, CLIENT, STAFF, MAID, LOCALITY]
         createdBy:
           type: string
         updatedBy:
@@ -400,64 +401,18 @@ components:
 
     CreateAssetRequest:
       type: object
+      description: >
+        Generic asset creation is disabled. Use the dedicated APIs
+        (/api/companies, /api/clients, /api/staff, /api/maids, /api/localities)
+        to create domain assets; this schema documents the resulting envelope only.
       required: [name]
       properties:
         name:
           type: string
-          example: Billing Doc
-        description:
-          type: string
+          example: Acme Cleaners
         kind:
           type: string
-          enum: [DOCUMENT, DASHBOARD, DATASET]
-          default: DOCUMENT
-
-    SurveyQuestion:
-      type: object
-      required: [prompt, type]
-      properties:
-        questionId:
-          type: string
-        prompt:
-          type: string
-        type:
-          type: string
-          enum: [text, multiple_choice, yes_no]
-        options:
-          type: array
-          items:
-            type: string
-        required:
-          type: boolean
-          default: true
-
-    CreateSurveyRequest:
-      type: object
-      required: [name, questions]
-      properties:
-        name:
-          type: string
-        description:
-          type: string
-        questions:
-          type: array
-          items:
-            $ref: '#/components/schemas/SurveyQuestion'
-
-    SubmitSurveyResponseRequest:
-      type: object
-      required: [answers]
-      properties:
-        answers:
-          type: array
-          items:
-            type: object
-            required: [questionId, value]
-            properties:
-              questionId:
-                type: string
-              value:
-                description: Text, Yes/No, or multiple-choice option
+          enum: [COMPANY, CLIENT, STAFF, MAID, LOCALITY]
 
     ActionLog:
       type: object
@@ -543,8 +498,10 @@ components:
 
     CompanyRole:
       type: string
-      enum: [OWNER, STAFF, MAID, CLIENT]
-      description: Membership role for tenant-scoped operations.
+      enum: [STAFF, MAID, CLIENT]
+      description: >
+        Legacy alias of `profileKind` — the kind of asset profile (Staff/Maid/Client)
+        linked to the authenticated user for this company.
 
     CompanyStatus:
       type: string
@@ -574,6 +531,10 @@ components:
 
     Membership:
       type: object
+      deprecated: true
+      description: >
+        Legacy shape kept for backward compatibility. Derived from the user's
+        linked Staff/Maid/Client asset profile — see `profileKind` / `profile`.
       properties:
         _id:
           type: string
@@ -593,7 +554,9 @@ components:
     MembershipSummary:
       type: object
       nullable: true
-      description: Active membership on `/api/auth/me` (v1: at most one per user).
+      description: >
+        Legacy alias on `/api/auth/me`, derived from the linked asset profile
+        (at most one Staff/Maid/Client profile per user).
       properties:
         id:
           type: string
@@ -630,6 +593,21 @@ components:
                 googleId:
                   type: string
                   nullable: true
+        profileKind:
+          type: string
+          nullable: true
+          enum: [STAFF, MAID, CLIENT]
+          description: Kind of asset profile linked to this user, if any.
+        profile:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            companyId:
+              type: string
         membership:
           $ref: '#/components/schemas/MembershipSummary'
         company:
@@ -665,8 +643,11 @@ components:
         userId:
           type: string
           nullable: true
+        name:
+          type: string
         displayName:
           type: string
+          description: Alias of `name` kept for backward compatibility.
         active:
           type: boolean
         createdAt:
@@ -686,8 +667,11 @@ components:
         userId:
           type: string
           nullable: true
+        name:
+          type: string
         displayName:
           type: string
+          description: Alias of `name` kept for backward compatibility.
         active:
           type: boolean
         createdAt:
@@ -706,8 +690,11 @@ components:
           type: string
         clientId:
           type: string
+        name:
+          type: string
         label:
           type: string
+          description: Alias of `name` kept for backward compatibility.
         address:
           type: string
         notes:
@@ -754,23 +741,31 @@ components:
           type: string
         companyId:
           type: string
-        maidId:
+        maidIds:
+          type: array
+          items:
+            type: string
+          description: One or more assigned maids. A visit requires at least one.
+        teamGroupId:
           type: string
+          nullable: true
+          description: Optional Group whose members are the crew (informational; maidIds is authoritative).
         clientId:
           type: string
         localityId:
           type: string
-        maid:
-          type: object
-          nullable: true
-          properties:
-            _id:
-              type: string
-            displayName:
-              type: string
-            userId:
-              type: string
-              nullable: true
+        maids:
+          type: array
+          items:
+            type: object
+            properties:
+              _id:
+                type: string
+              displayName:
+                type: string
+              userId:
+                type: string
+                nullable: true
         client:
           type: object
           nullable: true
@@ -816,6 +811,31 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    VisitConflictError:
+      type: object
+      description: 409 response when a maid in `maidIds` is already booked for an overlapping time window.
+      properties:
+        message:
+          type: string
+        code:
+          type: string
+          example: VISIT_CONFLICT
+        conflicts:
+          type: array
+          items:
+            type: object
+            properties:
+              maidId:
+                type: string
+              visitId:
+                type: string
+              scheduledStart:
+                type: string
+                format: date-time
+              scheduledEnd:
+                type: string
+                format: date-time
 
     Notification:
       type: object
@@ -1823,7 +1843,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [DOCUMENT, DASHBOARD, DATASET, SURVEY]
+            enum: [COMPANY, CLIENT, STAFF, MAID, LOCALITY]
         - in: query
           name: allObjects
           schema:
@@ -2047,205 +2067,6 @@ paths:
         '404':
           description: Not found
 
-  /api/surveys:
-    get:
-      tags: [Surveys]
-      summary: List surveys
-      operationId: listSurveys
-      security:
-        - bearerAuth: []
-      parameters:
-        - in: query
-          name: page
-          schema:
-            type: integer
-            minimum: 1
-            default: 1
-          description: Page number (1-based)
-        - in: query
-          name: limit
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 10
-          description: Page size
-        - in: query
-          name: search
-          schema:
-            type: string
-          description: Case-insensitive search on name and description
-        - in: query
-          name: q
-          schema:
-            type: string
-          description: Alias for search
-        - in: query
-          name: sort
-          schema:
-            type: string
-            enum: [name, createdAt, updatedAt, questionCount]
-            default: updatedAt
-        - in: query
-          name: order
-          schema:
-            type: string
-            enum: [asc, desc]
-            default: desc
-        - in: query
-          name: createdBy
-          schema:
-            type: string
-          description: Filter by creator user id
-      responses:
-        '200':
-          description: Paginated survey list
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                  page:
-                    type: integer
-                  limit:
-                    type: integer
-                  total:
-                    type: integer
-                  totalPages:
-                    type: integer
-                  sort:
-                    type: string
-                  order:
-                    type: string
-                  search:
-                    type: string
-                  filters:
-                    type: object
-                    properties:
-                      createdBy:
-                        type: string
-                        nullable: true
-        '401':
-          description: Unauthorized
-    post:
-      tags: [Surveys]
-      summary: Create a survey asset with questions
-      operationId: createSurvey
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateSurveyRequest'
-      responses:
-        '201':
-          description: Survey created
-        '400':
-          description: Validation error
-        '401':
-          description: Unauthorized
-
-  /api/surveys/{id}:
-    get:
-      tags: [Surveys]
-      summary: Get survey by ID
-      operationId: getSurvey
-      security:
-        - bearerAuth: []
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Survey found
-        '404':
-          description: Not found
-    put:
-      tags: [Surveys]
-      summary: Update survey
-      operationId: updateSurvey
-      security:
-        - bearerAuth: []
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateSurveyRequest'
-      responses:
-        '200':
-          description: Survey updated
-    delete:
-      tags: [Surveys]
-      summary: Delete survey and its responses
-      operationId: deleteSurvey
-      security:
-        - bearerAuth: []
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Deleted
-
-  /api/surveys/{id}/responses:
-    get:
-      tags: [Surveys]
-      summary: List responses and visualization summary (admin only)
-      operationId: listSurveyResponses
-      security:
-        - bearerAuth: []
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Responses and summary
-    post:
-      tags: [Surveys]
-      summary: Submit survey answers (requires SURVEY:READ)
-      operationId: submitSurveyResponse
-      security:
-        - bearerAuth: []
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SubmitSurveyResponseRequest'
-      responses:
-        '201':
-          description: Response saved
-        '400':
-          description: Validation error
-
   /api/logs:
     get:
       tags: [Logs]
@@ -2428,7 +2249,7 @@ paths:
                   enum: [ACTIVE, SUSPENDED]
                 ownerUserId:
                   type: string
-                  description: Optional user to assign as OWNER
+                  description: Optional user to link as the company's first Staff profile (granted full COMPANY:ADMIN).
       responses:
         '201':
           description: Company created
@@ -2517,7 +2338,7 @@ paths:
           description: Forbidden
     post:
       tags: [Companies]
-      summary: Add company member by userId or email
+      summary: Link a user as Staff by userId or email (COMPANY:ASSOCIATE/MANAGE)
       operationId: addCompanyMember
       security:
         - bearerAuth: []
@@ -2533,26 +2354,32 @@ paths:
           application/json:
             schema:
               type: object
-              required: [role]
+              description: Provide userId or email.
               properties:
-                role:
-                  type: string
-                  enum: [OWNER, STAFF, MAID, CLIENT]
                 userId:
                   type: string
                 email:
                   type: string
                   format: email
+                name:
+                  type: string
       responses:
         '201':
-          description: Member added
+          description: Staff profile created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff:
+                    $ref: '#/components/schemas/AssetResource'
         '409':
-          description: User already has a membership
+          description: User already linked to a Staff profile (this or another company)
 
   /api/companies/{id}/members/{membershipId}:
     delete:
       tags: [Companies]
-      summary: Remove company member (OWNER or platform admin)
+      summary: Remove company staff (COMPANY:MANAGE or platform admin)
       operationId: removeCompanyMember
       security:
         - bearerAuth: []
@@ -2576,7 +2403,7 @@ paths:
   /api/maids:
     get:
       tags: [Maids]
-      summary: List maids (OWNER/STAFF)
+      summary: List maids (company context)
       operationId: listMaids
       security:
         - bearerAuth: []
@@ -2757,7 +2584,7 @@ paths:
   /api/clients:
     get:
       tags: [Clients]
-      summary: List clients (OWNER/STAFF)
+      summary: List clients (company context)
       operationId: listClients
       security:
         - bearerAuth: []
@@ -2843,9 +2670,10 @@ paths:
   /api/localities:
     get:
       tags: [Localities]
-      summary: List localities (OWNER/STAFF all; CLIENT own)
+      summary: List localities (staff/admin all; CLIENT own)
       description: |
-        OWNER/STAFF see all company localities. CLIENT sees only localities linked to their ClientProfile.
+        Staff/admin and COMPANY:VIEW+ see all company localities. A CLIENT-linked
+        user sees only localities for their own Client profile.
       operationId: listLocalities
       security:
         - bearerAuth: []
@@ -2940,7 +2768,8 @@ paths:
       tags: [Visits]
       summary: List visits (role-scoped)
       description: |
-        OWNER/STAFF see all company visits. MAID sees assigned visits. CLIENT sees own visits.
+        STAFF/admin see all company visits. MAID sees visits where they are in `maidIds`.
+        CLIENT sees own visits.
       operationId: listVisits
       security:
         - bearerAuth: []
@@ -2962,6 +2791,7 @@ paths:
             format: date-time
         - name: maidId
           in: query
+          description: Filter to visits containing this maid in `maidIds`.
           schema:
             type: string
         - name: clientId
@@ -2990,7 +2820,11 @@ paths:
                 $ref: '#/components/schemas/ApiError'
     post:
       tags: [Visits]
-      summary: Create visit (OWNER/STAFF)
+      summary: Create visit (COMPANY:SCHEDULE)
+      description: >
+        Requires at least one of `maidId`, `maidIds`, or `teamGroupId` (crew is the
+        union). Returns 409 with `conflicts[]` if any assigned maid already has an
+        overlapping SCHEDULED/CONFIRMED/IN_PROGRESS visit.
       operationId: createVisit
       security:
         - bearerAuth: []
@@ -3000,10 +2834,19 @@ paths:
           application/json:
             schema:
               type: object
-              required: [maidId, clientId, localityId, scheduledStart, scheduledEnd]
+              required: [clientId, localityId, scheduledStart, scheduledEnd]
               properties:
                 maidId:
                   type: string
+                  description: Convenience alias — merged into maidIds.
+                maidIds:
+                  type: array
+                  items:
+                    type: string
+                teamGroupId:
+                  type: string
+                  nullable: true
+                  description: Group whose members are added to the visit crew.
                 clientId:
                   type: string
                 localityId:
@@ -3021,7 +2864,7 @@ paths:
                   enum: [SCHEDULED, CONFIRMED]
       responses:
         '201':
-          description: Created (notifies maid + client)
+          description: Created (notifies maid(s) + client)
           content:
             application/json:
               schema:
@@ -3029,12 +2872,24 @@ paths:
                 properties:
                   visit:
                     $ref: '#/components/schemas/Visit'
-        '403':
-          description: Requires OWNER/STAFF
+        '400':
+          description: Validation error, or maidId/maidIds/teamGroupId missing or cross-tenant
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Requires COMPANY:SCHEDULE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: A maid in maidIds already has an overlapping visit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitConflictError'
 
   /api/visits/{id}:
     get:
@@ -3058,7 +2913,7 @@ paths:
           description: Not found
     patch:
       tags: [Visits]
-      summary: Update visit schedule/status (OWNER/STAFF)
+      summary: Update visit schedule/status (COMPANY:SCHEDULE)
       operationId: updateVisit
       security:
         - bearerAuth: []
@@ -3076,6 +2931,13 @@ paths:
               properties:
                 maidId:
                   type: string
+                maidIds:
+                  type: array
+                  items:
+                    type: string
+                teamGroupId:
+                  type: string
+                  nullable: true
                 clientId:
                   type: string
                 localityId:
@@ -3096,9 +2958,15 @@ paths:
           description: Updated
         '400':
           description: Invalid transition or payload
+        '409':
+          description: A maid in maidIds already has an overlapping visit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitConflictError'
     delete:
       tags: [Visits]
-      summary: Delete SCHEDULED or CANCELLED visit (OWNER/STAFF)
+      summary: Delete SCHEDULED or CANCELLED visit (COMPANY:SCHEDULE)
       operationId: deleteVisit
       security:
         - bearerAuth: []
@@ -3149,7 +3017,7 @@ paths:
   /api/visits/{id}/cancel:
     post:
       tags: [Visits]
-      summary: Cancel visit (OWNER/STAFF)
+      summary: Cancel visit (COMPANY:SCHEDULE)
       operationId: cancelVisit
       security:
         - bearerAuth: []
@@ -3245,7 +3113,7 @@ paths:
   /api/reports/hours:
     get:
       tags: [CompanyReports]
-      summary: Hours and cost report (OWNER/STAFF)
+      summary: Hours and cost report (COMPANY:REPORT)
       description: |
         Aggregates COMPLETED visits in the date range. Hours use actualStart/actualEnd
         (falling back to scheduled times). Cost = hours × maid RatePeriod in effect at visit start.
@@ -3293,7 +3161,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
         '403':
-          description: Not OWNER/STAFF or no company membership
+          description: Missing COMPANY:REPORT or no company membership
           content:
             application/json:
               schema:

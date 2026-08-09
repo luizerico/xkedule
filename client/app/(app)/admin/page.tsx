@@ -9,7 +9,7 @@ const adminSections = [
   {
     href: '/admin/users',
     title: 'User management',
-    description: 'List accounts, create users, and keep membership identity data current.',
+    description: 'List accounts, create users, and lock/unlock or verify sign-in access.',
     visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
   },
   {
@@ -19,16 +19,23 @@ const adminSections = [
     visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
   },
   {
+    href: '/admin/companies',
+    title: 'Companies',
+    description: 'Create tenant companies and review their staff, maids, clients, and status.',
+    visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
+  },
+  {
     href: '/admin/permissions',
     title: 'Permission management',
-    description: 'Define READ, WRITE, and DELETE scopes for each group and target.',
+    description:
+      'Grant VIEW, MANAGE, SCHEDULE, ASSOCIATE, REPORT, CHECK_IN, or ADMIN on Company, Client, Staff, Maid, and Locality assets.',
     visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
   },
   {
     href: '/admin/sessions',
     title: 'Session management',
     description: 'Review connected users and disconnect sessions stored in the shared auth database.',
-    visible: () => true,
+    visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
   },
   {
     href: '/admin/logs',
@@ -37,17 +44,16 @@ const adminSections = [
     visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
   },
   {
+    href: '/reports/hours',
+    title: 'Hours report',
+    description: 'Cross-company maid hours worked, derived from completed visit check-ins.',
+    visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
+  },
+  {
     href: '/admin/reports',
     title: 'Reports sample',
     description: 'Exercise the FastAPI GraphQL reports service with live platform analytics.',
     visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
-  },
-  {
-    href: '/surveys',
-    title: 'Surveys',
-    description: 'Create Survey assets with questions and visualize SurveyResponse answers.',
-    visible: (can: ReturnType<typeof useAccess>['can']) =>
-      can('SURVEY:READ', { allowAnyInstance: true }),
   },
 ];
 

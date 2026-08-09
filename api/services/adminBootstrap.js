@@ -19,10 +19,19 @@ async function migrateObjectToAsset(mongooseConnection) {
   });
 
   // Legacy: shared assets/objects collections are no longer used.
-  // Concrete types live in documents/dashboards/datasets/surveys/survey_responses.
+  // Domain assets live in companies/clients/staff/maids/localities.
   try {
     const db = mongooseConnection.db;
-    for (const name of ['objects', 'assets', 'questions']) {
+    for (const name of [
+      'objects',
+      'assets',
+      'questions',
+      'documents',
+      'dashboards',
+      'datasets',
+      'surveys',
+      'survey_responses',
+    ]) {
       const existing = await db.listCollections({ name }).toArray();
       if (existing.length) {
         console.warn(

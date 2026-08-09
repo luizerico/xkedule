@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const { ensureAdminBootstrap } = require('./services/adminBootstrap');
 const { resolveMongoUri } = require('./config/mongoUri');
+const { seedDemoCompanies } = require('./seed-demo-company');
 
 dotenv.config();
 
@@ -28,8 +29,10 @@ async function initializeAdmin() {
     console.log(`Admin user: ${adminUser.username} (${adminUser.email})`);
     console.log(`Admin group: ${adminGroup.name} with ${permissions.length} permissions`);
     console.log(
-      'Admin group members can manage users/groups; asset permissions cover DOCUMENT, DASHBOARD, DATASET, SURVEY. Survey answers inherit SURVEY:READ; results are admin-only.'
+      'Admin group members can manage users/groups; asset permissions cover COMPANY, CLIENT, STAFF, MAID, LOCALITY domain assets (VIEW/MANAGE/SCHEDULE/ASSOCIATE/REPORT/CHECK_IN/ADMIN).'
     );
+
+    await seedDemoCompanies();
 
     await mongoose.connection.close();
   } catch (error) {

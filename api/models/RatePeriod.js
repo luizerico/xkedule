@@ -9,7 +9,7 @@ const ratePeriodSchema = new Schema(
   {
     maidId: {
       type: Schema.Types.ObjectId,
-      ref: 'MaidProfile',
+      ref: 'Maid',
       required: true,
       index: true,
     },

@@ -10,18 +10,16 @@ jest.mock('@/lib/apiUtils', () => ({
     return {
       classes: [
         {
-          resourceType: 'SURVEY',
-          label: 'Surveys',
+          resourceType: 'COMPANY',
+          label: 'Companies',
           objects: [
-            { id: 's1', name: 'Pulse', label: 'Pulse' },
-            { id: 's2', name: 'NPS', label: 'NPS' },
+            { id: 'c1', name: 'Acme Cleaners', label: 'Acme Cleaners' },
+            { id: 'c2', name: 'Beta Maids', label: 'Beta Maids' },
           ],
         },
       ],
-      principals: {
-        users: [{ id: 'u1', name: 'alice', label: 'alice', principalType: 'USER' }],
-        groups: [{ id: 'g1', name: 'editors', label: 'editors', principalType: 'GROUP' }],
-      },
+      users: [{ id: 'u1', name: 'alice', label: 'alice' }],
+      groups: [{ id: 'g1', name: 'editors', label: 'editors' }],
     };
   }),
   apiPost: jest.fn(async () => ({ message: 'ok' })),
@@ -44,10 +42,10 @@ describe('PermissionModal Component', () => {
 
     expect(screen.getByRole('heading', { name: /asset permissions/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/object type/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/^read$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^view$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/full control/i)).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByText('Pulse')).toBeInTheDocument();
+      expect(screen.getByText('Acme Cleaners')).toBeInTheDocument();
     });
   });
 
@@ -56,7 +54,7 @@ describe('PermissionModal Component', () => {
       <PermissionModal isOpen={true} onClose={mockOnClose} onApplied={mockOnApplied} />
     );
 
-    await waitFor(() => expect(screen.getByText('Pulse')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Acme Cleaners')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /^apply$/i }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/select one or more assets/i);
@@ -69,12 +67,12 @@ describe('PermissionModal Component', () => {
         isOpen={true}
         onClose={mockOnClose}
         onApplied={mockOnApplied}
-        initialResourceType="SURVEY"
+        initialResourceType="COMPANY"
       />
     );
 
-    await waitFor(() => expect(screen.getByText('Pulse')).toBeInTheDocument());
-    fireEvent.click(screen.getByLabelText(/pulse/i));
+    await waitFor(() => expect(screen.getByText('Acme Cleaners')).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText(/acme cleaners/i));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /add user/i })).not.toBeDisabled()
     );
@@ -87,14 +85,14 @@ describe('PermissionModal Component', () => {
       expect(apiPost).toHaveBeenCalledWith(
         '/permissions/acl',
         expect.objectContaining({
-          resourceType: 'SURVEY',
+          resourceType: 'COMPANY',
           allObjects: false,
-          objects: [expect.objectContaining({ id: 's1' })],
+          objects: [expect.objectContaining({ id: 'c1' })],
           entries: [
             expect.objectContaining({
               principalType: 'USER',
               principalId: 'u1',
-              scopes: ['READ'],
+              scopes: ['VIEW'],
             }),
           ],
         })

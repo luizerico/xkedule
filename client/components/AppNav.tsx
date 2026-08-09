@@ -8,6 +8,7 @@ import { useToast } from '@/components/ToastProvider';
 import { useAccess } from '@/components/AccessProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import { clearAccessCache } from '@/lib/accessCache';
+import NotificationBell from '@/components/NotificationBell';
 
 type NavItem = {
   href: string;
@@ -17,7 +18,8 @@ type NavItem = {
   visible: (
     can: ReturnType<typeof useAccess>['can'],
     isAdmin: boolean,
-    isCompanyStaff: boolean
+    isCompanyStaff: boolean,
+    hasCompany: boolean
   ) => boolean;
 };
 
@@ -37,7 +39,9 @@ type NavIconName =
   | 'company'
   | 'maids'
   | 'clients'
-  | 'localities';
+  | 'localities'
+  | 'visits'
+  | 'notifications';
 
 const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/': 'home',
@@ -53,6 +57,8 @@ const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/maids': 'maids',
   '/clients': 'clients',
   '/localities': 'localities',
+  '/visits': 'visits',
+  '/notifications': 'notifications',
   '/account': 'profile',
   '/login': 'switchAccount',
 };
@@ -169,6 +175,20 @@ function NavIcon({ name, className = 'h-5 w-5' }: { name: NavIconName; className
           <circle cx="12" cy="10" r="2.5" {...stroke} />
         </svg>
       );
+    case 'visits':
+      return (
+        <svg {...common}>
+          <rect x="3" y="5" width="18" height="16" rx="2" {...stroke} />
+          <path {...stroke} d="M3 10h18M8 3v4M16 3v4" />
+        </svg>
+      );
+    case 'notifications':
+      return (
+        <svg {...common}>
+          <path {...stroke} d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5" />
+          <path {...stroke} d="M9 17a3 3 0 0 0 6 0" />
+        </svg>
+      );
     case 'profile':
       return (
         <svg {...common}>
@@ -200,6 +220,11 @@ function NavIcon({ name, className = 'h-5 w-5' }: { name: NavIconName; className
 
 const links: NavItem[] = [
   { href: '/', label: 'Home', visible: () => true },
+  {
+    href: '/visits',
+    label: 'Visits',
+    visible: (_c, _a, _s, hasCompany) => hasCompany,
+  },
   {
     href: '/maids',
     label: 'Maids',
@@ -339,6 +364,9 @@ function SidebarBody({
           ))}
         </nav>
         <div className="mt-auto flex flex-col items-center gap-1 border-t border-teal-900/80 pt-3">
+          <div onClick={onNavigate}>
+            <NotificationBell collapsed />
+          </div>
           <NavLink href="/account" label="Profile" collapsed onNavigate={onNavigate} />
           {isAdmin ? (
             <Link
@@ -384,6 +412,9 @@ function SidebarBody({
             Signed in as <span className="font-semibold text-white">{username}</span>
           </p>
         )}
+        <div onClick={onNavigate}>
+          <NotificationBell />
+        </div>
         <NavLink href="/account" label="Profile" onNavigate={onNavigate} />
         {isAdmin ? (
           <Link
@@ -412,16 +443,17 @@ export default function AppNav() {
   const router = useRouter();
   const pathname = usePathname();
   const { pushToast } = useToast();
-  const { can, isAdmin, user, clear, isCompanyStaff } = useAccess();
+  const { can, isAdmin, user, clear, isCompanyStaff, companyRole } = useAccess();
   const { preferences, setPreferences } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const username = user?.username || null;
   const navCollapsed = Boolean(preferences.navCollapsed);
+  const hasCompany = Boolean(companyRole);
 
   const visibleLinks = useMemo(
-    () => links.filter((link) => link.visible(can, isAdmin, isCompanyStaff)),
-    [can, isAdmin, isCompanyStaff]
+    () => links.filter((link) => link.visible(can, isAdmin, isCompanyStaff, hasCompany)),
+    [can, isAdmin, isCompanyStaff, hasCompany]
   );
 
   useEffect(() => {
@@ -483,7 +515,9 @@ export default function AppNav() {
         <div className="min-w-0 text-center">
           <p className="truncate text-sm font-semibold text-white">Common Services</p>
         </div>
-        <div className="w-10" aria-hidden="true" />
+        <div className="flex w-10 justify-end">
+          <NotificationBell collapsed />
+        </div>
       </header>
 
       {mobileOpen ? (

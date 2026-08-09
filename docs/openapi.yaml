@@ -31,6 +31,8 @@ tags:
   - name: Maids
   - name: Clients
   - name: Localities
+  - name: Visits
+  - name: Notifications
 
 components:
   securitySchemes:
@@ -2515,3 +2517,282 @@ paths:
       responses:
         '200':
           description: Deleted
+
+  /api/visits:
+    get:
+      tags: [Visits]
+      summary: List visits (role-scoped)
+      description: |
+        OWNER/STAFF see all company visits. MAID sees assigned visits. CLIENT sees own visits.
+      operationId: listVisits
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [SCHEDULED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW]
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: maidId
+          in: query
+          schema:
+            type: string
+        - name: clientId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated visits
+        '403':
+          description: No company membership
+    post:
+      tags: [Visits]
+      summary: Create visit (OWNER/STAFF)
+      operationId: createVisit
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [maidId, clientId, localityId, scheduledStart, scheduledEnd]
+              properties:
+                maidId:
+                  type: string
+                clientId:
+                  type: string
+                localityId:
+                  type: string
+                scheduledStart:
+                  type: string
+                  format: date-time
+                scheduledEnd:
+                  type: string
+                  format: date-time
+                notes:
+                  type: string
+                status:
+                  type: string
+                  enum: [SCHEDULED, CONFIRMED]
+      responses:
+        '201':
+          description: Created (notifies maid + client)
+
+  /api/visits/{id}:
+    get:
+      tags: [Visits]
+      summary: Get visit
+      operationId: getVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Visit
+        '403':
+          description: Forbidden for this role scope
+        '404':
+          description: Not found
+    patch:
+      tags: [Visits]
+      summary: Update visit schedule/status (OWNER/STAFF)
+      operationId: updateVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                maidId:
+                  type: string
+                clientId:
+                  type: string
+                localityId:
+                  type: string
+                scheduledStart:
+                  type: string
+                  format: date-time
+                scheduledEnd:
+                  type: string
+                  format: date-time
+                notes:
+                  type: string
+                status:
+                  type: string
+                  enum: [SCHEDULED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW]
+      responses:
+        '200':
+          description: Updated
+        '400':
+          description: Invalid transition or payload
+    delete:
+      tags: [Visits]
+      summary: Delete SCHEDULED or CANCELLED visit (OWNER/STAFF)
+      operationId: deleteVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+
+  /api/visits/{id}/check-in:
+    post:
+      tags: [Visits]
+      summary: Check in (staff or assigned maid)
+      operationId: checkInVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Status IN_PROGRESS (notifies client + staff)
+
+  /api/visits/{id}/check-out:
+    post:
+      tags: [Visits]
+      summary: Check out (staff or assigned maid)
+      operationId: checkOutVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Status COMPLETED (notifies client + staff)
+
+  /api/visits/{id}/cancel:
+    post:
+      tags: [Visits]
+      summary: Cancel visit (OWNER/STAFF)
+      operationId: cancelVisit
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+      responses:
+        '200':
+          description: Cancelled (notifies maid + client)
+
+  /api/notifications:
+    get:
+      tags: [Notifications]
+      summary: List current user notifications
+      operationId: listNotifications
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: unread
+          in: query
+          schema:
+            type: string
+            enum: ['true', 'false']
+        - name: type
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated notifications
+        '403':
+          description: No company membership
+
+  /api/notifications/unread-count:
+    get:
+      tags: [Notifications]
+      summary: Unread notification count
+      operationId: unreadNotificationCount
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+
+  /api/notifications/read-all:
+    post:
+      tags: [Notifications]
+      summary: Mark all notifications read
+      operationId: markAllNotificationsRead
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Updated
+
+  /api/notifications/{id}/read:
+    patch:
+      tags: [Notifications]
+      summary: Mark one notification read
+      operationId: markNotificationRead
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated
+        '404':
+          description: Not found

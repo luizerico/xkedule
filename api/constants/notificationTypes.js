@@ -1,0 +1,14 @@
+/** In-app / email notification type keys for visit lifecycle. */
+const NOTIFICATION_TYPES = Object.freeze({
+  VISIT_CREATED: 'VISIT_CREATED',
+  VISIT_UPDATED: 'VISIT_UPDATED',
+  VISIT_STARTED: 'VISIT_STARTED',
+  VISIT_COMPLETED: 'VISIT_COMPLETED',
+  VISIT_CANCELLED: 'VISIT_CANCELLED',
+  VISIT_NO_SHOW: 'VISIT_NO_SHOW',
+  VISIT_CONFIRMED: 'VISIT_CONFIRMED',
+});
+
+module.exports = {
+  NOTIFICATION_TYPES,
+};

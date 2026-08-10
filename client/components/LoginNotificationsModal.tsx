@@ -16,7 +16,7 @@ interface NotificationItem {
   createdAt: string;
 }
 
-interface VisitItem {
+interface AppointmentItem {
   _id: string;
   scheduledStart: string;
   scheduledEnd: string;
@@ -46,7 +46,7 @@ export default function LoginNotificationsModal() {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [upcomingVisits, setUpcomingVisits] = useState<VisitItem[]>([]);
+  const [upcomingAppointments, setUpcomingAppointments] = useState<AppointmentItem[]>([]);
 
   const alreadyShown = useCallback(() => {
     if (typeof window === 'undefined') return true;
@@ -88,13 +88,13 @@ export default function LoginNotificationsModal() {
           const from = new Date();
           const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
           tasks.push(
-            apiGet<{ items: VisitItem[] }>(
-              `/visits?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(
+            apiGet<{ items: AppointmentItem[] }>(
+              `/appointments?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(
                 to.toISOString()
               )}&sort=scheduledStart&order=asc&limit=10`
             )
               .then((result) => {
-                if (!cancelled) setUpcomingVisits(result.items || []);
+                if (!cancelled) setUpcomingAppointments(result.items || []);
               })
               .catch(() => undefined)
           );
@@ -115,11 +115,11 @@ export default function LoginNotificationsModal() {
 
   useEffect(() => {
     if (loading || alreadyShown()) return;
-    if (notifications.length > 0 || upcomingVisits.length > 0) {
+    if (notifications.length > 0 || upcomingAppointments.length > 0) {
       setOpen(true);
       markShown();
     }
-  }, [loading, notifications, upcomingVisits, alreadyShown, markShown]);
+  }, [loading, notifications, upcomingAppointments, alreadyShown, markShown]);
 
   const handleClose = () => {
     setOpen(false);
@@ -157,18 +157,18 @@ export default function LoginNotificationsModal() {
           </section>
         ) : null}
 
-        {profileKind === 'MAID' && upcomingVisits.length > 0 ? (
+        {profileKind === 'MAID' && upcomingAppointments.length > 0 ? (
           <section>
             <h4 className="mb-2 text-sm font-semibold text-gray-900">Your schedule — next 24 hours</h4>
             <ul className="max-h-64 space-y-2 overflow-y-auto">
-              {upcomingVisits.map((visit) => (
-                <li key={visit._id} className="rounded-md border border-gray-200 p-3">
+              {upcomingAppointments.map((appointment) => (
+                <li key={appointment._id} className="rounded-md border border-gray-200 p-3">
                   <p className="text-sm font-medium text-gray-900">
-                    {formatWhen(visit.scheduledStart)} – {formatWhen(visit.scheduledEnd)}
+                    {formatWhen(appointment.scheduledStart)} – {formatWhen(appointment.scheduledEnd)}
                   </p>
                   <p className="mt-0.5 text-sm text-gray-600">
-                    {visit.client?.name || visit.client?.displayName || 'Client'} ·{' '}
-                    {visit.locality?.name || visit.locality?.label || 'Locality'}
+                    {appointment.client?.name || appointment.client?.displayName || 'Client'} ·{' '}
+                    {appointment.locality?.name || appointment.locality?.label || 'Locality'}
                   </p>
                 </li>
               ))}

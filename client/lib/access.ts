@@ -48,6 +48,8 @@ export interface AccessCompany {
   name: string;
   status: string;
   timezone?: string;
+  profileKind?: ProfileKind | null;
+  profileId?: string | null;
 }
 
 export interface AccessSnapshot {
@@ -58,6 +60,7 @@ export interface AccessSnapshot {
   sessionId: string | null;
   membership?: AccessMembership | null;
   company?: AccessCompany | null;
+  companies?: AccessCompany[];
   profileKind?: ProfileKind | null;
 }
 

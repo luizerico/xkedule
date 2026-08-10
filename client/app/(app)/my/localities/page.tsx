@@ -11,6 +11,8 @@ interface LocalityRecord {
   label: string;
   address?: string;
   notes?: string;
+  workDayStart?: string;
+  workDayEnd?: string;
 }
 
 export default function MyLocalitiesPage() {
@@ -87,6 +89,9 @@ export default function MyLocalitiesPage() {
               {loc.address ? (
                 <p className="mt-1 text-sm text-[var(--muted)]">{loc.address}</p>
               ) : null}
+              <p className="mt-1 text-sm text-[var(--muted)]">
+                Work day {loc.workDayStart || '09:00'} – {loc.workDayEnd || '17:00'}
+              </p>
               {loc.notes ? (
                 <p className="mt-2 text-sm text-[var(--foreground)]">{loc.notes}</p>
               ) : null}

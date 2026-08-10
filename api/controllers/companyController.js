@@ -5,7 +5,7 @@ const Client = require('../models/assets/Client');
 const User = require('../models/User');
 const Permission = require('../models/Permission');
 const { userIsAdminGroupMember, userHasPermission } = require('../services/rbacService');
-const { resolveUserCompanyContext } = require('../middleware/companyContext');
+const { resolveUserCompanyContext, resolveUserMemberships } = require('../middleware/companyContext');
 const { sendError, sendServerError, ERROR_CODES } = require('../utils/httpErrors');
 const {
   parseListQuery,
@@ -131,10 +131,10 @@ exports.createCompany = async (req, res) => {
         await Company.findByIdAndDelete(company._id);
         return sendError(res, 404, 'Owner user not found.', ERROR_CODES.NOT_FOUND);
       }
-      const existingStaff = await Staff.findOne({ userId: ownerUserId });
+      const existingStaff = await Staff.findOne({ userId: ownerUserId, companyId: company._id });
       if (existingStaff) {
         await Company.findByIdAndDelete(company._id);
-        return sendError(res, 409, 'User already linked to a staff profile.', ERROR_CODES.CONFLICT);
+        return sendError(res, 409, 'User is already staff of this company.', ERROR_CODES.CONFLICT);
       }
       staff = await Staff.create({
         name: owner.displayName || owner.username,
@@ -186,8 +186,8 @@ exports.listCompanies = async (req, res) => {
     );
 
     if (!isAdmin) {
-      const resolved = await resolveUserCompanyContext(req.user._id);
-      if (!resolved) {
+      const memberships = await resolveUserMemberships(req.user._id);
+      if (!memberships.length) {
         return res.status(200).json(
           paginatedResponse({
             items: [],
@@ -199,10 +199,11 @@ exports.listCompanies = async (req, res) => {
           })
         );
       }
+      const items = memberships.map((m) => presentCompany(m.company));
       return res.status(200).json(
         paginatedResponse({
-          items: [presentCompany(resolved.company)],
-          total: 1,
+          items,
+          total: items.length,
           page: 1,
           limit,
           sortField,
@@ -373,12 +374,9 @@ exports.addMember = async (req, res) => {
       return sendError(res, 404, 'User not found.', ERROR_CODES.NOT_FOUND);
     }
 
-    const existing = await Staff.findOne({ userId: user._id });
+    const existing = await Staff.findOne({ userId: user._id, companyId });
     if (existing) {
-      if (String(existing.companyId) === String(companyId)) {
-        return sendError(res, 409, 'User is already staff of this company.', ERROR_CODES.CONFLICT);
-      }
-      return sendError(res, 409, 'User already linked to another company staff profile.', ERROR_CODES.CONFLICT);
+      return sendError(res, 409, 'User is already staff of this company.', ERROR_CODES.CONFLICT);
     }
 
     const staff = await Staff.create({

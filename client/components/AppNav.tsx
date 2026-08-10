@@ -9,6 +9,7 @@ import { useAccess } from '@/components/AccessProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import { clearAccessCache } from '@/lib/accessCache';
 import NotificationBell from '@/components/NotificationBell';
+import CompanySwitcher from '@/components/CompanySwitcher';
 
 type NavItem = {
   href: string;
@@ -40,7 +41,7 @@ type NavIconName =
   | 'maids'
   | 'clients'
   | 'localities'
-  | 'visits'
+  | 'appointments'
   | 'notifications'
   | 'hours';
 
@@ -58,9 +59,9 @@ const NAV_ICON_BY_HREF: Record<string, NavIconName> = {
   '/maids': 'maids',
   '/clients': 'clients',
   '/localities': 'localities',
-  '/visits': 'visits',
-  '/my/schedule': 'visits',
-  '/my/visits': 'visits',
+  '/appointments': 'appointments',
+  '/my/schedule': 'appointments',
+  '/my/appointments': 'appointments',
   '/my/localities': 'localities',
   '/reports/hours': 'hours',
   '/notifications': 'notifications',
@@ -173,7 +174,7 @@ function NavIcon({ name, className = 'h-5 w-5' }: { name: NavIconName; className
           <circle cx="12" cy="10" r="2.5" {...stroke} />
         </svg>
       );
-    case 'visits':
+    case 'appointments':
       return (
         <svg {...common}>
           <rect x="3" y="5" width="18" height="16" rx="2" {...stroke} />
@@ -219,8 +220,8 @@ function NavIcon({ name, className = 'h-5 w-5' }: { name: NavIconName; className
 const links: NavItem[] = [
   { href: '/', label: 'Home', visible: () => true },
   {
-    href: '/visits',
-    label: 'Visits',
+    href: '/appointments',
+    label: 'Appointments',
     visible: (_c, _a, isCompanyStaff) => isCompanyStaff,
   },
   {
@@ -229,8 +230,8 @@ const links: NavItem[] = [
     visible: (_c, _a, _s, _h, companyRole) => companyRole === 'MAID',
   },
   {
-    href: '/my/visits',
-    label: 'My visits',
+    href: '/my/appointments',
+    label: 'My appointments',
     visible: (_c, _a, _s, _h, companyRole) => companyRole === 'CLIENT',
   },
   {
@@ -426,6 +427,9 @@ function SidebarBody({
             Signed in as <span className="font-semibold text-white">{username}</span>
           </p>
         )}
+        <div className="px-3">
+          <CompanySwitcher />
+        </div>
         <div onClick={onNavigate}>
           <NotificationBell />
         </div>

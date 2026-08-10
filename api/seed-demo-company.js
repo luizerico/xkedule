@@ -1,6 +1,6 @@
 /**
  * Seed 3 demo companies with staff, maids, a client, a locality, a team group,
- * and a week of sample visits. Idempotent by company name / username.
+ * and a week of sample appointments. Idempotent by company name / username.
  *
  * Usage: node api/seed-demo-company.js
  * Requires MONGODB_URI/MONGO_URI. Skips entirely when SEED_DEMO=0.
@@ -17,7 +17,7 @@ const Staff = require('./models/assets/Staff');
 const Maid = require('./models/assets/Maid');
 const Client = require('./models/assets/Client');
 const Locality = require('./models/assets/Locality');
-const Visit = require('./models/Visit');
+const Appointment = require('./models/Appointment');
 
 dotenv.config();
 
@@ -218,22 +218,22 @@ function atHour(date, hour, minute = 0) {
   return d;
 }
 
-async function ensureVisits(company, maids, client, locality, group) {
-  const existing = await Visit.countDocuments({ companyId: company._id });
+async function ensureAppointments(company, maids, client, locality, group) {
+  const existing = await Appointment.countDocuments({ companyId: company._id });
   if (existing > 0) return 0;
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  const visitsToCreate = [];
+  const appointmentsToCreate = [];
   for (let dayOffset = 1; dayOffset <= 7; dayOffset += 1) {
     const day = new Date(today);
     day.setDate(day.getDate() + dayOffset);
 
     if (dayOffset % 2 === 1) {
-      // Single-maid visit, rotating through the team.
+      // Single-maid appointment, rotating through the team.
       const maid = maids[dayOffset % maids.length];
-      visitsToCreate.push({
+      appointmentsToCreate.push({
         companyId: company._id,
         maidIds: [maid._id],
         teamGroupId: null,
@@ -245,8 +245,8 @@ async function ensureVisits(company, maids, client, locality, group) {
         notes: 'Routine clean',
       });
     } else {
-      // Team visit covering the whole crew.
-      visitsToCreate.push({
+      // Team appointment covering the whole crew.
+      appointmentsToCreate.push({
         companyId: company._id,
         maidIds: maids.map((m) => m._id),
         teamGroupId: group._id,
@@ -260,8 +260,8 @@ async function ensureVisits(company, maids, client, locality, group) {
     }
   }
 
-  await Visit.insertMany(visitsToCreate);
-  return visitsToCreate.length;
+  await Appointment.insertMany(appointmentsToCreate);
+  return appointmentsToCreate.length;
 }
 
 async function seedCompany(spec) {
@@ -271,7 +271,7 @@ async function seedCompany(spec) {
   const client = await ensureClient(company, spec, staffUser._id);
   const locality = await ensureLocality(company, client, spec, staffUser._id);
   const group = await ensureTeamGroup(company, maids);
-  const visitsCreated = await ensureVisits(company, maids, client, locality, group);
+  const appointmentsCreated = await ensureAppointments(company, maids, client, locality, group);
 
   console.log(`\nCompany: ${company.name} (${company._id})`);
   console.log(`  Staff login:  ${spec.staff.username} / ${DEMO_PASSWORD}`);
@@ -280,7 +280,7 @@ async function seedCompany(spec) {
   }
   console.log(`  Client login: ${spec.client.username} / ${DEMO_PASSWORD}`);
   console.log(`  Team group:   ${group.name} (${maids.length} maids)`);
-  console.log(`  Visits:       ${visitsCreated} created (or already present)`);
+  console.log(`  Appointments:       ${appointmentsCreated} created (or already present)`);
 
   return { company, staff, maids, client, locality, group };
 }

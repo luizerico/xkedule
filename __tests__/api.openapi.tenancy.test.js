@@ -26,7 +26,7 @@ const Maid = require('../api/models/assets/Maid');
 const Client = require('../api/models/assets/Client');
 const Locality = require('../api/models/assets/Locality');
 const RatePeriod = require('../api/models/RatePeriod');
-const Visit = require('../api/models/Visit');
+const Appointment = require('../api/models/Appointment');
 const Permission = require('../api/models/Permission');
 const User = require('../api/models/User');
 
@@ -44,11 +44,11 @@ const OPENAPI_DOMAIN_PATHS = [
   '/api/clients/{id}:',
   '/api/localities:',
   '/api/localities/{id}:',
-  '/api/visits:',
-  '/api/visits/{id}:',
-  '/api/visits/{id}/check-in:',
-  '/api/visits/{id}/check-out:',
-  '/api/visits/{id}/cancel:',
+  '/api/appointments:',
+  '/api/appointments/{id}:',
+  '/api/appointments/{id}/check-in:',
+  '/api/appointments/{id}/check-out:',
+  '/api/appointments/{id}/cancel:',
   '/api/notifications:',
   '/api/notifications/unread-count:',
   '/api/notifications/read-all:',
@@ -59,7 +59,7 @@ const OPENAPI_DOMAIN_PATHS = [
 const OPENAPI_DOMAIN_SCHEMAS = [
   'CompanyRole:',
   'CompanyStatus:',
-  'VisitStatus:',
+  'AppointmentStatus:',
   'Company:',
   'Membership:',
   'MembershipSummary:',
@@ -69,8 +69,8 @@ const OPENAPI_DOMAIN_SCHEMAS = [
   'ClientProfile:',
   'Locality:',
   'RatePeriod:',
-  'Visit:',
-  'VisitConflictError:',
+  'Appointment:',
+  'AppointmentConflictError:',
   'Notification:',
   'HoursReportResponse:',
 ];
@@ -232,7 +232,7 @@ async function seedMatrixFixture() {
     ...auditFields(otherStaff.user._id),
   });
 
-  const visit = await Visit.create({
+  const appointment = await Appointment.create({
     companyId: company._id,
     maidIds: [maid._id],
     clientId: client._id,
@@ -242,7 +242,7 @@ async function seedMatrixFixture() {
     status: 'CONFIRMED',
   });
 
-  const completedVisit = await Visit.create({
+  const completedVisit = await Appointment.create({
     companyId: company._id,
     maidIds: [maid._id],
     clientId: client._id,
@@ -268,7 +268,7 @@ async function seedMatrixFixture() {
     foreignMaid,
     foreignClient,
     foreignLocality,
-    visit,
+    appointment,
     completedVisit,
   };
 }
@@ -303,7 +303,7 @@ describe('OpenAPI domain sync', () => {
     expect(openapi).not.toContain('/api/surveys');
   });
 
-  it('documents visit conflict responses and User.isLocked', () => {
+  it('documents appointment conflict responses and User.isLocked', () => {
     expect(openapi).toMatch(/maidIds/);
     expect(openapi).toMatch(/conflicts/);
     expect(openapi).toMatch(/isLocked/);
@@ -393,7 +393,7 @@ describe('Company role allow/deny + tenant isolation matrix', () => {
     expect(patch.status).toBe(403);
   });
 
-  it('scopes visits by role and isolates tenants', async () => {
+  it('scopes appointments by role and isolates tenants', async () => {
     const fx = await seedMatrixFixture();
     const staffToken = await login(app, fx.staff.user.username, fx.staff.password);
     const maidToken = await login(app, fx.maidUser.user.username, fx.maidUser.password);
@@ -406,13 +406,13 @@ describe('Company role allow/deny + tenant isolation matrix', () => {
     const otherStaffToken = await login(app, fx.otherStaff.user.username, fx.otherStaff.password);
 
     const staffList = await request(app)
-      .get('/api/visits')
+      .get('/api/appointments')
       .set('Authorization', `Bearer ${staffToken}`);
     expect(staffList.status).toBe(200);
     expect(staffList.body.items.length).toBeGreaterThanOrEqual(2);
 
     const maidList = await request(app)
-      .get('/api/visits')
+      .get('/api/appointments')
       .set('Authorization', `Bearer ${maidToken}`);
     expect(maidList.status).toBe(200);
     expect(
@@ -420,7 +420,7 @@ describe('Company role allow/deny + tenant isolation matrix', () => {
     ).toBe(true);
 
     const clientList = await request(app)
-      .get('/api/visits')
+      .get('/api/appointments')
       .set('Authorization', `Bearer ${clientToken}`);
     expect(clientList.status).toBe(200);
     expect(clientList.body.items.every((v) => String(v.clientId) === String(fx.client._id))).toBe(
@@ -429,30 +429,30 @@ describe('Company role allow/deny + tenant isolation matrix', () => {
     expect(clientList.body.items.length).toBeGreaterThanOrEqual(1);
 
     const otherClientList = await request(app)
-      .get('/api/visits')
+      .get('/api/appointments')
       .set('Authorization', `Bearer ${otherClientToken}`);
     expect(otherClientList.status).toBe(200);
     expect(otherClientList.body.items).toHaveLength(0);
 
     const outsiderList = await request(app)
-      .get('/api/visits')
+      .get('/api/appointments')
       .set('Authorization', `Bearer ${otherStaffToken}`);
     expect(outsiderList.status).toBe(200);
     expect(outsiderList.body.items).toHaveLength(0);
 
     const outsiderGet = await request(app)
-      .get(`/api/visits/${fx.visit._id}`)
+      .get(`/api/appointments/${fx.appointment._id}`)
       .set('Authorization', `Bearer ${otherStaffToken}`);
     expect(outsiderGet.status).toBe(404);
   });
 
-  it('denies CLIENT create/check-in and rejects cross-tenant visit refs', async () => {
+  it('denies CLIENT create/check-in and rejects cross-tenant appointment refs', async () => {
     const fx = await seedMatrixFixture();
     const clientToken = await login(app, fx.clientUser.user.username, fx.clientUser.password);
     const staffToken = await login(app, fx.staff.user.username, fx.staff.password);
 
     const clientCreate = await request(app)
-      .post('/api/visits')
+      .post('/api/appointments')
       .set('Authorization', `Bearer ${clientToken}`)
       .send({
         maidId: fx.maid._id,
@@ -464,13 +464,13 @@ describe('Company role allow/deny + tenant isolation matrix', () => {
     expect(clientCreate.status).toBe(403);
 
     const clientCheckIn = await request(app)
-      .post(`/api/visits/${fx.visit._id}/check-in`)
+      .post(`/api/appointments/${fx.appointment._id}/check-in`)
       .set('Authorization', `Bearer ${clientToken}`)
       .send({});
     expect(clientCheckIn.status).toBe(403);
 
     const crossTenant = await request(app)
-      .post('/api/visits')
+      .post('/api/appointments')
       .set('Authorization', `Bearer ${staffToken}`)
       .send({
         maidId: fx.foreignMaid._id,
@@ -506,7 +506,7 @@ describe('Company role allow/deny + tenant isolation matrix', () => {
       })
       .set('Authorization', `Bearer ${staffToken}`);
     expect(ownReport.status).toBe(200);
-    expect(ownReport.body.totals.visitCount).toBe(1);
+    expect(ownReport.body.totals.appointmentCount).toBe(1);
     expect(ownReport.body.totals.hours).toBe(1);
     expect(ownReport.body.totals.cost).toBe(25);
 
@@ -518,7 +518,7 @@ describe('Company role allow/deny + tenant isolation matrix', () => {
       })
       .set('Authorization', `Bearer ${otherStaffToken}`);
     expect(otherReport.status).toBe(200);
-    expect(otherReport.body.totals.visitCount).toBe(0);
+    expect(otherReport.body.totals.appointmentCount).toBe(0);
     expect(otherReport.body.totals.hours).toBe(0);
   });
 
@@ -529,7 +529,7 @@ describe('Company role allow/deny + tenant isolation matrix', () => {
     const clientToken = await login(app, fx.clientUser.user.username, fx.clientUser.password);
 
     await request(app)
-      .post('/api/visits')
+      .post('/api/appointments')
       .set('Authorization', `Bearer ${staffToken}`)
       .send({
         maidId: fx.maid._id,

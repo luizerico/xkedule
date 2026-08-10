@@ -6,6 +6,8 @@ import { useToast } from '@/components/ToastProvider';
 import { useAccess } from '@/components/AccessProvider';
 import Breadcrumbs from '@/components/ui/Breadcrumbs';
 import type { PaginatedList } from '@/lib/listTypes';
+import AppointmentStatusBadge from '@/components/appointments/AppointmentStatusBadge';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 
 interface NamedRef {
   _id: string;
@@ -14,7 +16,7 @@ interface NamedRef {
   address?: string;
 }
 
-interface VisitRecord {
+interface AppointmentRecord {
   _id: string;
   status: string;
   scheduledStart: string;
@@ -56,9 +58,13 @@ export default function MySchedulePage() {
   const isMaid = companyRole === 'MAID';
 
   const [weekAnchor, setWeekAnchor] = useState(() => startOfWeek(new Date()));
-  const [items, setItems] = useState<VisitRecord[]>([]);
+  const [items, setItems] = useState<AppointmentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<
+    null | { type: 'check-in' | 'check-out'; item: AppointmentRecord }
+  >(null);
 
   const weekFrom = useMemo(() => weekAnchor.toISOString(), [weekAnchor]);
   const weekTo = useMemo(() => endOfWeek(weekAnchor).toISOString(), [weekAnchor]);
@@ -78,7 +84,7 @@ export default function MySchedulePage() {
         from: weekFrom,
         to: weekTo,
       });
-      const result = await apiGet<PaginatedList<VisitRecord>>(`/visits?${params}`);
+      const result = await apiGet<PaginatedList<AppointmentRecord>>(`/appointments?${params}`);
       setItems(result.items || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load schedule.');
@@ -93,23 +99,29 @@ export default function MySchedulePage() {
     else setLoading(false);
   }, [isMaid, load]);
 
-  const checkIn = async (visit: VisitRecord) => {
+  const checkIn = async (appointment: AppointmentRecord) => {
+    setBusy(true);
     try {
-      await apiPost(`/visits/${visit._id}/check-in`, {});
+      await apiPost(`/appointments/${appointment._id}/check-in`, {});
       pushToast({ tone: 'success', title: 'Checked in' });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to check in.');
+    } finally {
+      setBusy(false);
     }
   };
 
-  const checkOut = async (visit: VisitRecord) => {
+  const checkOut = async (appointment: AppointmentRecord) => {
+    setBusy(true);
     try {
-      await apiPost(`/visits/${visit._id}/check-out`, {});
+      await apiPost(`/appointments/${appointment._id}/check-out`, {});
       pushToast({ tone: 'success', title: 'Checked out' });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to check out.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -182,45 +194,43 @@ export default function MySchedulePage() {
         <ul className="space-y-3">
           {items.length === 0 ? (
             <li className="rounded-xl border border-[var(--border)] px-4 py-6 text-sm text-[var(--muted)]">
-              No visits this week.
+              No appointments this week.
             </li>
           ) : (
-            items.map((visit) => (
+            items.map((appointment) => (
               <li
-                key={visit._id}
+                key={appointment._id}
                 className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <p className="font-medium text-[var(--foreground)]">
-                      {formatRange(visit.scheduledStart, visit.scheduledEnd)}
+                      {formatRange(appointment.scheduledStart, appointment.scheduledEnd)}
                     </p>
                     <p className="mt-1 text-sm text-[var(--muted)]">
-                      {visit.client?.displayName || 'Client'} · {visit.locality?.label || 'Site'}
-                      {visit.locality?.address ? ` — ${visit.locality.address}` : ''}
+                      {appointment.client?.displayName || 'Client'} · {appointment.locality?.label || 'Site'}
+                      {appointment.locality?.address ? ` — ${appointment.locality.address}` : ''}
                     </p>
-                    {visit.notes ? (
-                      <p className="mt-2 text-sm text-[var(--foreground)]">{visit.notes}</p>
+                    {appointment.notes ? (
+                      <p className="mt-2 text-sm text-[var(--foreground)]">{appointment.notes}</p>
                     ) : null}
                   </div>
                   <div className="flex flex-col items-end gap-2">
-                    <span className="rounded-md bg-[var(--background)] px-2 py-0.5 text-xs font-medium">
-                      {visit.status}
-                    </span>
-                    {visit.status === 'SCHEDULED' || visit.status === 'CONFIRMED' ? (
+                    <AppointmentStatusBadge status={appointment.status} />
+                    {appointment.status === 'SCHEDULED' || appointment.status === 'CONFIRMED' ? (
                       <button
                         type="button"
                         className="text-sm text-[var(--accent)] hover:underline"
-                        onClick={() => void checkIn(visit)}
+                        onClick={() => setPending({ type: 'check-in', item: appointment })}
                       >
                         Check in
                       </button>
                     ) : null}
-                    {visit.status === 'IN_PROGRESS' ? (
+                    {appointment.status === 'IN_PROGRESS' ? (
                       <button
                         type="button"
                         className="text-sm text-[var(--accent)] hover:underline"
-                        onClick={() => void checkOut(visit)}
+                        onClick={() => setPending({ type: 'check-out', item: appointment })}
                       >
                         Check out
                       </button>
@@ -232,6 +242,29 @@ export default function MySchedulePage() {
           )}
         </ul>
       )}
+
+      <ConfirmDialog
+        isOpen={Boolean(pending)}
+        onClose={() => setPending(null)}
+        busy={busy}
+        title={pending?.type === 'check-in' ? 'Confirm check-in?' : 'Confirm check-out?'}
+        description={
+          pending?.type === 'check-in'
+            ? `Check in for ${pending.item.client?.displayName || 'this appointment'}?`
+            : pending
+              ? `Check out for ${pending.item.client?.displayName || 'this appointment'}?`
+              : ''
+        }
+        confirmLabel={pending?.type === 'check-in' ? 'Check in' : 'Check out'}
+        cancelLabel="Go back"
+        onConfirm={async () => {
+          if (!pending) return;
+          const action = pending;
+          setPending(null);
+          if (action.type === 'check-in') await checkIn(action.item);
+          else await checkOut(action.item);
+        }}
+      />
     </div>
   );
 }

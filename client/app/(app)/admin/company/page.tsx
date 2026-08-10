@@ -89,7 +89,10 @@ export default function CompanyAdminPage() {
     setSaving(true);
     setError(null);
     try {
-      const payload: Record<string, string> = { name, timezone };
+      const payload: Record<string, string> = {
+        name,
+        timezone,
+      };
       if (isAdmin) {
         payload.status = status;
       }

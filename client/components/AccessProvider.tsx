@@ -10,7 +10,12 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { apiGet, ApiError } from '@/lib/apiUtils';
+import {
+  apiGet,
+  ApiError,
+  getSelectedCompanyId,
+  setSelectedCompanyId as persistSelectedCompanyId,
+} from '@/lib/apiUtils';
 import {
   canAccess,
   isCompanyStaff as checkCompanyStaff,
@@ -30,12 +35,11 @@ interface MeResponse {
   permissions: AccessGrant[];
   isAdmin?: boolean;
   session?: { sessionId?: string } | null;
-  /** Preferred source of truth — derived from linked Staff/Maid/Client asset. */
   profileKind?: ProfileKind | null;
   profile?: { id: string; name?: string; companyId: string } | null;
-  /** @deprecated Legacy shape kept for older clients; profileKind supersedes membership.role. */
   membership?: AccessMembership | null;
   company?: AccessCompany | null;
+  companies?: AccessCompany[];
 }
 
 interface AccessContextValue {
@@ -46,6 +50,9 @@ interface AccessContextValue {
   isAdmin: boolean;
   membership: AccessMembership | null;
   company: AccessCompany | null;
+  companies: AccessCompany[];
+  selectedCompanyId: string | null;
+  setSelectedCompanyId: (companyId: string | null) => Promise<void>;
   profileKind: ProfileKind | null;
   /** @deprecated Use profileKind — kept for older UI that still says "role". */
   companyRole: CompanyRole | null;
@@ -62,6 +69,7 @@ interface AccessContextValue {
 const AccessContext = createContext<AccessContextValue | null>(null);
 
 function toSnapshot(data: MeResponse): AccessSnapshot {
+  const companies = Array.isArray(data.companies) ? data.companies : [];
   return {
     user: data.user,
     permissions: Array.isArray(data.permissions) ? data.permissions : [],
@@ -73,6 +81,7 @@ function toSnapshot(data: MeResponse): AccessSnapshot {
     profileKind: data.profileKind || data.membership?.role || null,
     membership: data.membership || null,
     company: data.company || null,
+    companies,
   };
 }
 
@@ -80,6 +89,7 @@ export function AccessProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<AccessSnapshot | null>(null);
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [selectedCompanyId, setSelectedCompanyIdState] = useState<string | null>(null);
   const snapshotRef = useRef<AccessSnapshot | null>(null);
   const inFlightRef = useRef<Promise<AccessSnapshot | null> | null>(null);
 
@@ -87,8 +97,14 @@ export function AccessProvider({ children }: { children: ReactNode }) {
     snapshotRef.current = snapshot;
   }, [snapshot]);
 
+  useEffect(() => {
+    setSelectedCompanyIdState(getSelectedCompanyId());
+  }, []);
+
   const clear = useCallback(() => {
     clearAccessCache();
+    persistSelectedCompanyId(null);
+    setSelectedCompanyIdState(null);
     snapshotRef.current = null;
     setSnapshot(null);
   }, []);
@@ -104,7 +120,12 @@ export function AccessProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     try {
       const data = await apiGet<MeResponse>('/auth/me');
-      return applySnapshot(toSnapshot(data));
+      const next = applySnapshot(toSnapshot(data));
+      if (next.company?.id && !getSelectedCompanyId()) {
+        persistSelectedCompanyId(String(next.company.id));
+        setSelectedCompanyIdState(String(next.company.id));
+      }
+      return next;
     } finally {
       setLoading(false);
     }
@@ -161,6 +182,16 @@ export function AccessProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => ensure({ force: true }), [ensure]);
 
+  const setSelectedCompanyId = useCallback(
+    async (companyId: string | null) => {
+      persistSelectedCompanyId(companyId);
+      setSelectedCompanyIdState(companyId);
+      clearAccessCache();
+      await ensure({ force: true });
+    },
+    [ensure]
+  );
+
   useEffect(() => {
     const cached = readAccessCache();
     if (cached) {
@@ -179,6 +210,9 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       isAdmin: Boolean(snapshot?.isAdmin),
       membership: snapshot?.membership || null,
       company: snapshot?.company || null,
+      companies: snapshot?.companies || [],
+      selectedCompanyId,
+      setSelectedCompanyId,
       profileKind: snapshot?.profileKind || null,
       companyRole: snapshot?.profileKind || snapshot?.membership?.role || null,
       isCompanyStaff: checkCompanyStaff(snapshot),
@@ -187,7 +221,7 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       clear,
       ensure,
     }),
-    [ready, loading, snapshot, refresh, clear, ensure]
+    [ready, loading, snapshot, selectedCompanyId, setSelectedCompanyId, refresh, clear, ensure]
   );
 
   return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;

@@ -21,6 +21,8 @@ interface LocalityRecord {
   label: string;
   address: string;
   notes: string;
+  workDayStart?: string;
+  workDayEnd?: string;
 }
 
 export default function LocalitiesPage() {
@@ -38,6 +40,8 @@ export default function LocalitiesPage() {
   const [label, setLabel] = useState('');
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
+  const [workDayStart, setWorkDayStart] = useState('09:00');
+  const [workDayEnd, setWorkDayEnd] = useState('17:00');
   const [saving, setSaving] = useState(false);
 
   const [editItem, setEditItem] = useState<LocalityRecord | null>(null);
@@ -85,12 +89,16 @@ export default function LocalitiesPage() {
         label: label.trim(),
         address: address.trim(),
         notes: notes.trim(),
+        workDayStart,
+        workDayEnd,
       });
       pushToast({ tone: 'success', title: 'Locality created', message: label });
       setCreateOpen(false);
       setLabel('');
       setAddress('');
       setNotes('');
+      setWorkDayStart('09:00');
+      setWorkDayEnd('17:00');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create locality.');
@@ -109,6 +117,8 @@ export default function LocalitiesPage() {
         address: address.trim(),
         notes: notes.trim(),
         clientId,
+        workDayStart,
+        workDayEnd,
       });
       pushToast({ tone: 'success', title: 'Locality updated', message: label });
       setEditItem(null);
@@ -126,6 +136,8 @@ export default function LocalitiesPage() {
     setLabel(item.label);
     setAddress(item.address || '');
     setNotes(item.notes || '');
+    setWorkDayStart(item.workDayStart || '09:00');
+    setWorkDayEnd(item.workDayEnd || '17:00');
   };
 
   const openCreate = () => {
@@ -134,6 +146,8 @@ export default function LocalitiesPage() {
     setLabel('');
     setAddress('');
     setNotes('');
+    setWorkDayStart('09:00');
+    setWorkDayEnd('17:00');
   };
 
   const onDelete = async () => {
@@ -218,6 +232,32 @@ export default function LocalitiesPage() {
           className="w-full rounded-md border border-[var(--border)] px-3 py-2 text-sm"
         />
       </div>
+      <div>
+        <label className="mb-1 block text-sm font-medium" htmlFor="loc-work-start">
+          Work day start
+        </label>
+        <input
+          id="loc-work-start"
+          type="time"
+          required
+          value={workDayStart}
+          onChange={(e) => setWorkDayStart(e.target.value)}
+          className="w-full rounded-md border border-[var(--border)] px-3 py-2 text-sm"
+        />
+      </div>
+      <div>
+        <label className="mb-1 block text-sm font-medium" htmlFor="loc-work-end">
+          Work day end
+        </label>
+        <input
+          id="loc-work-end"
+          type="time"
+          required
+          value={workDayEnd}
+          onChange={(e) => setWorkDayEnd(e.target.value)}
+          className="w-full rounded-md border border-[var(--border)] px-3 py-2 text-sm"
+        />
+      </div>
     </>
   );
 
@@ -284,13 +324,14 @@ export default function LocalitiesPage() {
                 <th className="px-4 py-3 font-medium">Label</th>
                 <th className="px-4 py-3 font-medium">Client</th>
                 <th className="px-4 py-3 font-medium">Address</th>
+                <th className="px-4 py-3 font-medium">Work day</th>
                 <th className="px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-4 py-6 text-[var(--muted)]">
+                  <td colSpan={5} className="px-4 py-6 text-[var(--muted)]">
                     {clients.length === 0
                       ? 'Create a client before adding localities.'
                       : 'No localities yet.'}
@@ -302,6 +343,9 @@ export default function LocalitiesPage() {
                     <td className="px-4 py-3 font-medium">{item.label}</td>
                     <td className="px-4 py-3">{clientName(item.clientId)}</td>
                     <td className="px-4 py-3">{item.address || '—'}</td>
+                    <td className="px-4 py-3">
+                      {item.workDayStart || '09:00'} – {item.workDayEnd || '17:00'}
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-3">
                         <button

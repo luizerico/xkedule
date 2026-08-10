@@ -11,14 +11,14 @@ export default function HomePage() {
     ...(isCompanyStaff
       ? [
           {
-            href: '/visits',
-            title: 'Visits',
-            description: 'Weekly schedule and visit status updates.',
+            href: '/appointments',
+            title: 'Appointments',
+            description: 'Schedule appointments in table or calendar view.',
           },
           {
             href: '/reports/hours',
             title: 'Hours & cost',
-            description: 'Payroll hours and visit cost summaries by maid or client.',
+            description: 'Payroll hours and appointment cost summaries by maid or client.',
           },
           {
             href: '/maids',
@@ -47,16 +47,16 @@ export default function HomePage() {
           {
             href: '/my/schedule',
             title: 'My schedule',
-            description: 'See assigned visits and check in or out.',
+            description: 'See assigned appointments and check in or out.',
           },
         ]
       : []),
     ...(companyRole === 'CLIENT'
       ? [
           {
-            href: '/my/visits',
-            title: 'My visits',
-            description: 'Track upcoming and completed visits.',
+            href: '/my/appointments',
+            title: 'My appointments',
+            description: 'Track upcoming and completed appointments.',
           },
           {
             href: '/my/localities',
@@ -70,7 +70,7 @@ export default function HomePage() {
           {
             href: '/notifications',
             title: 'Notifications',
-            description: 'In-app alerts for visit lifecycle events.',
+            description: 'In-app alerts for appointment lifecycle events.',
           },
         ]
       : []),

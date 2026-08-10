@@ -12,11 +12,54 @@ const {
 } = require('./index');
 const { PERMISSION_RESOURCE_TYPES } = require('../constants/rbac');
 const { COMPANY_STATUSES } = require('../constants/companyStatuses');
-const { VISIT_STATUSES } = require('../constants/visitStatuses');
+const { APPOINTMENT_STATUSES } = require('../constants/appointmentStatuses');
 
 const { ACTIONS, ASSET_KINDS: DOMAIN_ASSET_KINDS } = require('../constants/rbac');
+const {
+  DEFAULT_WORK_DAY_START,
+  DEFAULT_WORK_DAY_END,
+  isValidWorkDayTime,
+  assertWorkDayOrder,
+  toDateKey,
+} = require('../utils/workDay');
 const PERMISSION_SCOPES = [...ACTIONS];
 const ASSET_KINDS = [...DOMAIN_ASSET_KINDS];
+
+function workDayTime(value, label, { allowNull = false, defaultValue } = {}) {
+  if (value == null || value === '') {
+    if (allowNull) return null;
+    if (defaultValue !== undefined) return defaultValue;
+    throw new ValidationError(`${label} is required.`);
+  }
+  const trimmed = String(value).trim();
+  if (!isValidWorkDayTime(trimmed)) {
+    throw new ValidationError(`${label} must be HH:mm (24h).`);
+  }
+  return trimmed;
+}
+
+function optionalWorkDayPair(body, { startKey = 'workDayStart', endKey = 'workDayEnd' } = {}) {
+  const hasStart = Object.prototype.hasOwnProperty.call(body || {}, startKey);
+  const hasEnd = Object.prototype.hasOwnProperty.call(body || {}, endKey);
+  if (!hasStart && !hasEnd) return {};
+  const result = {};
+  if (hasStart) {
+    result[startKey] = workDayTime(body[startKey], startKey, { allowNull: true });
+  }
+  if (hasEnd) {
+    result[endKey] = workDayTime(body[endKey], endKey, { allowNull: true });
+  }
+  const start = hasStart ? result[startKey] : undefined;
+  const end = hasEnd ? result[endKey] : undefined;
+  if (start && end) {
+    try {
+      assertWorkDayOrder(start, end);
+    } catch (err) {
+      throw new ValidationError(err.message);
+    }
+  }
+  return result;
+}
 
 /** Auth: POST /api/auth/register */
 function registerBody(req) {
@@ -374,11 +417,24 @@ function updateStaffBody(req) {
 function createLocalityBody(req) {
   requireFields(req.body, ['clientId'], { message: 'clientId is required.' });
   const nameRaw = isBlank(req.body?.name) ? req.body?.label : req.body?.name;
+  const workDayStart = Object.prototype.hasOwnProperty.call(req.body || {}, 'workDayStart')
+    ? workDayTime(req.body.workDayStart, 'workDayStart', { defaultValue: DEFAULT_WORK_DAY_START })
+    : DEFAULT_WORK_DAY_START;
+  const workDayEnd = Object.prototype.hasOwnProperty.call(req.body || {}, 'workDayEnd')
+    ? workDayTime(req.body.workDayEnd, 'workDayEnd', { defaultValue: DEFAULT_WORK_DAY_END })
+    : DEFAULT_WORK_DAY_END;
+  try {
+    assertWorkDayOrder(workDayStart, workDayEnd);
+  } catch (err) {
+    throw new ValidationError(err.message);
+  }
   return {
     clientId: objectId(req.body.clientId, 'Client id'),
     name: nonEmptyString(nameRaw, 'Name', { maxLength: 200 }),
     address: optionalString(req.body.address, 'Address', { maxLength: 500 }),
     notes: optionalString(req.body.notes, 'Notes', { maxLength: 2000 }),
+    workDayStart,
+    workDayEnd,
   };
 }
 
@@ -401,11 +457,21 @@ function updateLocalityBody(req) {
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'clientId')) {
     updates.clientId = objectId(req.body.clientId, 'Client id');
   }
+  Object.assign(updates, optionalWorkDayPair(req.body));
+  if (updates.workDayStart && updates.workDayEnd) {
+    try {
+      assertWorkDayOrder(updates.workDayStart, updates.workDayEnd);
+    } catch (err) {
+      throw new ValidationError(err.message);
+    }
+  }
   if (
     !('name' in updates) &&
     !('address' in updates) &&
     !('notes' in updates) &&
-    !('clientId' in updates)
+    !('clientId' in updates) &&
+    !('workDayStart' in updates) &&
+    !('workDayEnd' in updates)
   ) {
     throw new ValidationError('No valid fields to update.');
   }
@@ -487,27 +553,40 @@ function parseMaidIds(body) {
   return [...new Set(ids.map(String))];
 }
 
-/** Visits: POST /api/visits */
-function createVisitBody(req) {
+function parseTeamGroupIds(body) {
+  const ids = [];
+  if (Array.isArray(body?.teamGroupIds)) {
+    for (const raw of body.teamGroupIds) {
+      if (!isBlank(raw)) ids.push(objectId(raw, 'Team group id'));
+    }
+  }
+  if (!isBlank(body?.teamGroupId)) {
+    ids.push(objectId(body.teamGroupId, 'Team group id'));
+  }
+  return [...new Set(ids.map(String))];
+}
+
+/** Appointments: POST /api/appointments */
+function createAppointmentBody(req) {
   requireFields(req.body, ['clientId', 'localityId', 'scheduledStart', 'scheduledEnd'], {
     message: 'clientId, localityId, scheduledStart, and scheduledEnd are required.',
   });
   const maidIds = parseMaidIds(req.body);
-  const teamGroupId = !isBlank(req.body?.teamGroupId)
-    ? objectId(req.body.teamGroupId, 'Team group id')
-    : null;
-  if (!maidIds.length && !teamGroupId) {
-    throw new ValidationError('Provide maidId, maidIds, and/or teamGroupId.');
+  const teamGroupIds = parseTeamGroupIds(req.body);
+  if (!maidIds.length && !teamGroupIds.length) {
+    throw new ValidationError('Provide maidId, maidIds, teamGroupId, and/or teamGroupIds.');
   }
   const body = {
     maidIds,
     maidId: maidIds[0] || undefined,
-    teamGroupId,
+    teamGroupIds,
+    teamGroupId: teamGroupIds.length === 1 ? teamGroupIds[0] : teamGroupIds[0] || null,
     clientId: objectId(req.body.clientId, 'Client id'),
     localityId: objectId(req.body.localityId, 'Locality id'),
     scheduledStart: parseDate(req.body.scheduledStart, 'scheduledStart'),
     scheduledEnd: parseDate(req.body.scheduledEnd, 'scheduledEnd'),
     notes: optionalString(req.body.notes, 'Notes', { maxLength: 2000 }),
+    ...optionalWorkDayPair(req.body),
   };
   if (!isBlank(req.body?.status)) {
     body.status = oneOf(req.body.status, ['SCHEDULED', 'CONFIRMED'], 'status', {
@@ -517,9 +596,9 @@ function createVisitBody(req) {
   return body;
 }
 
-/** Visits: PATCH /api/visits/:id */
-function updateVisitBody(req) {
-  const updates = { id: objectId(req.params.id, 'Visit id') };
+/** Appointments: PATCH /api/appointments/:id */
+function updateAppointmentBody(req) {
+  const updates = { id: objectId(req.params.id, 'Appointment id') };
   if (
     Object.prototype.hasOwnProperty.call(req.body || {}, 'maidId') ||
     Object.prototype.hasOwnProperty.call(req.body || {}, 'maidIds')
@@ -527,10 +606,13 @@ function updateVisitBody(req) {
     updates.maidIds = parseMaidIds(req.body);
     updates.maidId = updates.maidIds[0];
   }
-  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'teamGroupId')) {
-    updates.teamGroupId = isBlank(req.body.teamGroupId)
-      ? null
-      : objectId(req.body.teamGroupId, 'Team group id');
+  if (
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'teamGroupId') ||
+    Object.prototype.hasOwnProperty.call(req.body || {}, 'teamGroupIds')
+  ) {
+    const teamGroupIds = parseTeamGroupIds(req.body);
+    updates.teamGroupIds = teamGroupIds;
+    updates.teamGroupId = teamGroupIds.length === 1 ? teamGroupIds[0] : teamGroupIds[0] || null;
   }
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'clientId')) {
     updates.clientId = objectId(req.body.clientId, 'Client id');
@@ -547,48 +629,138 @@ function updateVisitBody(req) {
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'notes')) {
     updates.notes = optionalString(req.body.notes, 'Notes', { maxLength: 2000 });
   }
+  Object.assign(updates, optionalWorkDayPair(req.body));
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'status')) {
-    updates.status = oneOf(req.body.status, VISIT_STATUSES, 'status', {
+    updates.status = oneOf(req.body.status, APPOINTMENT_STATUSES, 'status', {
       normalize: (v) => String(v || '').toUpperCase(),
     });
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'actualStart')) {
+    updates.actualStart = isBlank(req.body.actualStart)
+      ? null
+      : parseDate(req.body.actualStart, 'actualStart');
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'actualEnd')) {
+    updates.actualEnd = isBlank(req.body.actualEnd)
+      ? null
+      : parseDate(req.body.actualEnd, 'actualEnd');
   }
   if (
     !('maidId' in updates) &&
     !('maidIds' in updates) &&
     !('teamGroupId' in updates) &&
+    !('teamGroupIds' in updates) &&
     !('clientId' in updates) &&
     !('localityId' in updates) &&
     !('scheduledStart' in updates) &&
     !('scheduledEnd' in updates) &&
     !('notes' in updates) &&
-    !('status' in updates)
+    !('status' in updates) &&
+    !('workDayStart' in updates) &&
+    !('workDayEnd' in updates) &&
+    !('actualStart' in updates) &&
+    !('actualEnd' in updates)
   ) {
     throw new ValidationError('No valid fields to update.');
   }
   return updates;
 }
 
-/** Visits: POST /api/visits/:id/check-in */
-function checkInVisitBody(req) {
-  const body = { id: objectId(req.params.id, 'Visit id') };
+/** Appointments: POST /api/appointments/:id/check-in */
+function checkInAppointmentBody(req) {
+  const body = { id: objectId(req.params.id, 'Appointment id') };
   if (!isBlank(req.body?.actualStart)) {
     body.actualStart = parseDate(req.body.actualStart, 'actualStart');
   }
-  return body;
-}
-
-/** Visits: POST /api/visits/:id/check-out */
-function checkOutVisitBody(req) {
-  const body = { id: objectId(req.params.id, 'Visit id') };
-  if (!isBlank(req.body?.actualEnd)) {
-    body.actualEnd = parseDate(req.body.actualEnd, 'actualEnd');
+  if (!isBlank(req.body?.date)) {
+    const dateKey = String(req.body.date).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      throw new ValidationError('date must be YYYY-MM-DD.');
+    }
+    body.date = dateKey;
+  }
+  if (!isBlank(req.body?.maidId)) {
+    body.maidId = objectId(req.body.maidId, 'Maid id');
   }
   return body;
 }
 
-/** Visits: POST /api/visits/:id/cancel */
-function cancelVisitBody(req) {
-  const body = { id: objectId(req.params.id, 'Visit id') };
+/** Appointments: POST /api/appointments/:id/check-out */
+function checkOutAppointmentBody(req) {
+  const body = { id: objectId(req.params.id, 'Appointment id') };
+  if (!isBlank(req.body?.actualEnd)) {
+    body.actualEnd = parseDate(req.body.actualEnd, 'actualEnd');
+  }
+  if (!isBlank(req.body?.actualStart)) {
+    body.actualStart = parseDate(req.body.actualStart, 'actualStart');
+  }
+  if (!isBlank(req.body?.date)) {
+    const dateKey = String(req.body.date).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      throw new ValidationError('date must be YYYY-MM-DD.');
+    }
+    body.date = dateKey;
+  }
+  if (!isBlank(req.body?.maidId)) {
+    body.maidId = objectId(req.body.maidId, 'Maid id');
+  }
+  return body;
+}
+
+/** Appointments: PATCH /api/appointments/:id/actual-times */
+function updateActualTimesBody(req) {
+  const body = { id: objectId(req.params.id, 'Appointment id') };
+  const hasStart = Object.prototype.hasOwnProperty.call(req.body || {}, 'actualStart');
+  const hasEnd = Object.prototype.hasOwnProperty.call(req.body || {}, 'actualEnd');
+  if (!hasStart && !hasEnd) {
+    throw new ValidationError('Provide actualStart and/or actualEnd.');
+  }
+  if (hasStart) {
+    body.actualStart = isBlank(req.body.actualStart)
+      ? null
+      : parseDate(req.body.actualStart, 'actualStart');
+  }
+  if (hasEnd) {
+    body.actualEnd = isBlank(req.body.actualEnd)
+      ? null
+      : parseDate(req.body.actualEnd, 'actualEnd');
+  }
+  if (!isBlank(req.body?.date)) {
+    const dateKey = String(req.body.date).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      throw new ValidationError('date must be YYYY-MM-DD.');
+    }
+    body.date = dateKey;
+  } else if (body.actualStart) {
+    body.date = toDateKey(body.actualStart);
+  } else if (body.actualEnd) {
+    body.date = toDateKey(body.actualEnd);
+  }
+  if (!isBlank(req.body?.maidId)) {
+    body.maidId = objectId(req.body.maidId, 'Maid id');
+  }
+  return body;
+}
+
+/** Appointments: POST /api/appointments/:id/maid-no-show */
+function markMaidNoShowBody(req) {
+  const body = { id: objectId(req.params.id, 'Appointment id') };
+  if (!isBlank(req.body?.maidId)) {
+    body.maidId = objectId(req.body.maidId, 'Maid id');
+  }
+  if (!isBlank(req.body?.date)) {
+    const dateKey = String(req.body.date).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      throw new ValidationError('date must be YYYY-MM-DD.');
+    }
+    body.date = dateKey;
+  }
+  return body;
+}
+
+/** Appointments: POST /api/appointments/:id/cancel */
+function cancelAppointmentBody(req) {
+  const body = { id: objectId(req.params.id, 'Appointment id') };
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'notes')) {
     body.notes = optionalString(req.body.notes, 'Notes', { maxLength: 2000 });
   }
@@ -624,9 +796,11 @@ module.exports = {
   updateLocalityBody,
   createRateBody,
   updateRateBody,
-  createVisitBody,
-  updateVisitBody,
-  checkInVisitBody,
-  checkOutVisitBody,
-  cancelVisitBody,
+  createAppointmentBody,
+  updateAppointmentBody,
+  checkInAppointmentBody,
+  checkOutAppointmentBody,
+  updateActualTimesBody,
+  markMaidNoShowBody,
+  cancelAppointmentBody,
 };

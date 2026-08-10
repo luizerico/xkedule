@@ -46,7 +46,7 @@ const adminSections = [
   {
     href: '/reports/hours',
     title: 'Hours report',
-    description: 'Cross-company maid hours worked, derived from completed visit check-ins.',
+    description: 'Cross-company maid hours worked, derived from completed appointment check-ins.',
     visible: (_can: ReturnType<typeof useAccess>['can'], isAdmin: boolean) => isAdmin,
   },
   {

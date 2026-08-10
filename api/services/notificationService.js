@@ -82,15 +82,15 @@ async function resolveStaffUserIds(companyId) {
   return staff.map((s) => s.userId).filter(Boolean);
 }
 
-async function resolveVisitPartyUserIds(visit) {
-  const maidIds = Array.isArray(visit.maidIds)
-    ? visit.maidIds
-    : visit.maidId
-      ? [visit.maidId]
+async function resolveAppointmentPartyUserIds(appointment) {
+  const maidIds = Array.isArray(appointment.maidIds)
+    ? appointment.maidIds
+    : appointment.maidId
+      ? [appointment.maidId]
       : [];
   const [maids, client] = await Promise.all([
     Maid.find({ _id: { $in: maidIds } }).select('userId').lean(),
-    Client.findById(visit.clientId).select('userId').lean(),
+    Client.findById(appointment.clientId).select('userId').lean(),
   ]);
   return {
     maidUserIds: maids.map((m) => m.userId).filter(Boolean),
@@ -98,87 +98,99 @@ async function resolveVisitPartyUserIds(visit) {
   };
 }
 
-function formatVisitWhen(visit) {
-  const start = visit.scheduledStart ? new Date(visit.scheduledStart) : null;
+function formatAppointmentWhen(appointment) {
+  const start = appointment.scheduledStart ? new Date(appointment.scheduledStart) : null;
   if (!start || Number.isNaN(start.getTime())) return 'upcoming';
   return start.toISOString();
 }
 
-function visitPayload(visit) {
-  const maidIds = Array.isArray(visit.maidIds)
-    ? visit.maidIds.map(String)
-    : visit.maidId
-      ? [String(visit.maidId)]
+function appointmentPayload(appointment) {
+  const maidIds = Array.isArray(appointment.maidIds)
+    ? appointment.maidIds.map(String)
+    : appointment.maidId
+      ? [String(appointment.maidId)]
       : [];
   return {
-    visitId: String(visit._id),
+    appointmentId: String(appointment._id),
     maidIds,
     maidId: maidIds[0] || null,
-    clientId: String(visit.clientId),
-    localityId: String(visit.localityId),
-    status: visit.status,
-    scheduledStart: visit.scheduledStart,
-    scheduledEnd: visit.scheduledEnd,
+    clientId: String(appointment.clientId),
+    localityId: String(appointment.localityId),
+    status: appointment.status,
+    scheduledStart: appointment.scheduledStart,
+    scheduledEnd: appointment.scheduledEnd,
   };
 }
 
 /**
- * Notify parties for a visit lifecycle event.
+ * Notify parties for an appointment lifecycle event.
  * @param {'created'|'updated'|'started'|'completed'|'cancelled'|'no_show'|'confirmed'} event
- * @param {object} visit
+ * @param {object} appointment
  * @param {{ companyName?: string }} [options]
  */
-async function notifyVisitEvent(event, visit, options = {}) {
-  const companyId = visit.companyId;
-  const when = formatVisitWhen(visit);
+async function notifyAppointmentEvent(event, appointment, options = {}) {
+  const companyId = appointment.companyId;
+  const when = formatAppointmentWhen(appointment);
   const companyLabel = options.companyName || 'your company';
-  const payload = visitPayload(visit);
-  const { maidUserIds, clientUserId } = await resolveVisitPartyUserIds(visit);
+  const payload = appointmentPayload(appointment);
+  const { maidUserIds, clientUserId } = await resolveAppointmentPartyUserIds(appointment);
 
   /** @type {{ userId: any, type: string, title: string, body: string }[]} */
   const jobs = [];
 
   if (event === 'created' || event === 'updated') {
     const type =
-      event === 'created' ? NOTIFICATION_TYPES.VISIT_CREATED : NOTIFICATION_TYPES.VISIT_UPDATED;
+      event === 'created'
+        ? NOTIFICATION_TYPES.APPOINTMENT_CREATED
+        : NOTIFICATION_TYPES.APPOINTMENT_UPDATED;
     const verb = event === 'created' ? 'scheduled' : 'updated';
-    const title = `Visit ${verb}`;
-    const body = `A visit was ${verb} for ${when} at ${companyLabel}.`;
+    const title = `Appointment ${verb}`;
+    const body = `An appointment was ${verb} for ${when} at ${companyLabel}.`;
     for (const maidUserId of maidUserIds) {
       jobs.push({ userId: maidUserId, type, title, body });
     }
     if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
   } else if (event === 'confirmed') {
-    const type = NOTIFICATION_TYPES.VISIT_CONFIRMED;
-    const title = 'Visit confirmed';
-    const body = `Your visit on ${when} was confirmed at ${companyLabel}.`;
+    const type = NOTIFICATION_TYPES.APPOINTMENT_CONFIRMED;
+    const title = 'Appointment confirmed';
+    const body = `Your appointment on ${when} was confirmed at ${companyLabel}.`;
     for (const maidUserId of maidUserIds) {
       jobs.push({ userId: maidUserId, type, title, body });
     }
     if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
   } else if (event === 'started' || event === 'completed') {
     const type =
-      event === 'started' ? NOTIFICATION_TYPES.VISIT_STARTED : NOTIFICATION_TYPES.VISIT_COMPLETED;
+      event === 'started'
+        ? NOTIFICATION_TYPES.APPOINTMENT_STARTED
+        : NOTIFICATION_TYPES.APPOINTMENT_COMPLETED;
     const verb = event === 'started' ? 'started' : 'completed';
-    const title = `Visit ${verb}`;
-    const body = `A visit ${verb} (${when}) at ${companyLabel}.`;
+    const title = `Appointment ${verb}`;
+    const body = `An appointment ${verb} (${when}) at ${companyLabel}.`;
     if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
     const staffIds = await resolveStaffUserIds(companyId);
     for (const userId of staffIds) {
       jobs.push({ userId, type, title, body });
     }
   } else if (event === 'cancelled') {
-    const type = NOTIFICATION_TYPES.VISIT_CANCELLED;
-    const title = 'Visit cancelled';
-    const body = `A visit scheduled for ${when} was cancelled at ${companyLabel}.`;
+    const type = NOTIFICATION_TYPES.APPOINTMENT_CANCELLED;
+    const title = 'Appointment cancelled';
+    const body = `An appointment scheduled for ${when} was cancelled at ${companyLabel}.`;
+    for (const maidUserId of maidUserIds) {
+      jobs.push({ userId: maidUserId, type, title, body });
+    }
+    if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
+  } else if (event === 'restored') {
+    const type = NOTIFICATION_TYPES.APPOINTMENT_UPDATED;
+    const title = 'Appointment restored';
+    const body = `A cancelled appointment for ${when} was restored at ${companyLabel}.`;
     for (const maidUserId of maidUserIds) {
       jobs.push({ userId: maidUserId, type, title, body });
     }
     if (clientUserId) jobs.push({ userId: clientUserId, type, title, body });
   } else if (event === 'no_show') {
-    const type = NOTIFICATION_TYPES.VISIT_NO_SHOW;
-    const title = 'Visit marked no-show';
-    const body = `A visit scheduled for ${when} was marked no-show at ${companyLabel}.`;
+    const type = NOTIFICATION_TYPES.APPOINTMENT_NO_SHOW;
+    const title = 'Appointment marked no-show';
+    const body = `An appointment scheduled for ${when} was marked no-show at ${companyLabel}.`;
     for (const maidUserId of maidUserIds) {
       jobs.push({ userId: maidUserId, type, title, body });
     }
@@ -216,7 +228,7 @@ async function notifyVisitEvent(event, visit, options = {}) {
 
 module.exports = {
   createNotification,
-  notifyVisitEvent,
+  notifyAppointmentEvent,
   resolveStaffUserIds,
   NOTIFICATION_TYPES,
 };

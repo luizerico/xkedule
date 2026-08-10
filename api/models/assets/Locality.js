@@ -18,6 +18,19 @@ const localitySchema = createAssetSchema(
     },
     address: { type: String, default: '', trim: true, maxlength: 500 },
     notes: { type: String, default: '', trim: true, maxlength: 2000 },
+    /** Default daily work window (HH:mm, locality-local). */
+    workDayStart: {
+      type: String,
+      default: '09:00',
+      trim: true,
+      maxlength: 5,
+    },
+    workDayEnd: {
+      type: String,
+      default: '17:00',
+      trim: true,
+      maxlength: 5,
+    },
   },
   {
     collection: 'localities',

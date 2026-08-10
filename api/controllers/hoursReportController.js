@@ -1,8 +1,9 @@
-const Visit = require('../models/Visit');
+const Appointment = require('../models/Appointment');
 const Maid = require('../models/assets/Maid');
 const Client = require('../models/assets/Client');
 const RatePeriod = require('../models/RatePeriod');
 const { sendError, sendServerError, ERROR_CODES } = require('../utils/httpErrors');
+const { sumDailyLogHours, sumDailyLogHoursForMaid } = require('../utils/workDay');
 
 const MS_PER_HOUR = 1000 * 60 * 60;
 
@@ -17,16 +18,11 @@ function parseDate(value, label) {
   return d;
 }
 
-function visitHours(visit) {
-  const start = visit.actualStart || visit.scheduledStart;
-  const end = visit.actualEnd || visit.scheduledEnd;
-  if (!start || !end) return 0;
-  const ms = new Date(end).getTime() - new Date(start).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return 0;
-  return ms / MS_PER_HOUR;
+function appointmentHours(appointment) {
+  return sumDailyLogHours(appointment);
 }
 
-function rateForVisit(ratesByMaid, maidId, at) {
+function rateForAppointment(ratesByMaid, maidId, at) {
   const rates = ratesByMaid.get(String(maidId)) || [];
   const t = new Date(at).getTime();
   for (const rate of rates) {
@@ -49,7 +45,7 @@ function roundHours(n) {
 
 /**
  * Aggregated hours × rate for payroll/cost reports.
- * OWNER/STAFF only. Completes visits in [from, to] (by actualEnd, else scheduledEnd).
+ * OWNER/STAFF only. Completes appointments in [from, to] (by actualEnd, else scheduledEnd).
  */
 exports.getHoursReport = async (req, res) => {
   try {
@@ -88,12 +84,12 @@ exports.getHoursReport = async (req, res) => {
     if (req.query.maidId) filter.maidIds = req.query.maidId;
     if (req.query.clientId) filter.clientId = req.query.clientId;
 
-    const visits = await Visit.find(filter)
+    const appointments = await Appointment.find(filter)
       .select('maidIds clientId localityId scheduledStart scheduledEnd actualStart actualEnd status')
       .lean();
 
-    const maidIds = [...new Set(visits.flatMap((v) => (v.maidIds || []).map(String)))];
-    const clientIds = [...new Set(visits.map((v) => String(v.clientId)))];
+    const maidIds = [...new Set(appointments.flatMap((v) => (v.maidIds || []).map(String)))];
+    const clientIds = [...new Set(appointments.map((v) => String(v.clientId)))];
 
     const [maids, clients, rates] = await Promise.all([
       Maid.find({ _id: { $in: maidIds }, companyId: req.companyId })
@@ -122,14 +118,19 @@ exports.getHoursReport = async (req, res) => {
     let missingRateCount = 0;
     let currency = 'USD';
 
-    for (const visit of visits) {
-      const hours = visitHours(visit);
-      const at = visit.actualStart || visit.scheduledStart;
-      totalHours += hours;
+    for (const appointment of appointments) {
+      const at = appointment.actualStart || appointment.scheduledStart;
 
-      const crew = Array.isArray(visit.maidIds) && visit.maidIds.length ? visit.maidIds : [null];
+      const crew =
+        Array.isArray(appointment.maidIds) && appointment.maidIds.length
+          ? appointment.maidIds
+          : [null];
       for (const maidId of crew) {
-        const rate = maidId ? rateForVisit(ratesByMaid, maidId, at) : null;
+        const hours = maidId
+          ? sumDailyLogHoursForMaid(appointment, maidId)
+          : appointmentHours(appointment);
+        totalHours += hours;
+        const rate = maidId ? rateForAppointment(ratesByMaid, maidId, at) : null;
         const hourlyRate = rate ? Number(rate.hourlyRate) : 0;
         if (rate?.currency) currency = rate.currency;
         if (!rate) missingRateCount += 1;
@@ -138,7 +139,7 @@ exports.getHoursReport = async (req, res) => {
 
         const parts = [];
         if (groupByMaid) parts.push(`m:${maidId}`);
-        if (groupByClient) parts.push(`c:${visit.clientId}`);
+        if (groupByClient) parts.push(`c:${appointment.clientId}`);
         const key = parts.join('|');
 
         let row = buckets.get(key);
@@ -146,16 +147,18 @@ exports.getHoursReport = async (req, res) => {
           row = {
             maidId: groupByMaid ? (maidId ? String(maidId) : null) : null,
             maidName: groupByMaid && maidId ? maidNameById.get(String(maidId)) || null : null,
-            clientId: groupByClient ? String(visit.clientId) : null,
-            clientName: groupByClient ? clientNameById.get(String(visit.clientId)) || null : null,
-            visitCount: 0,
+            clientId: groupByClient ? String(appointment.clientId) : null,
+            clientName: groupByClient
+              ? clientNameById.get(String(appointment.clientId)) || null
+              : null,
+            appointmentCount: 0,
             hours: 0,
             cost: 0,
             currency,
           };
           buckets.set(key, row);
         }
-        row.visitCount += 1;
+        row.appointmentCount += 1;
         row.hours += hours;
         row.cost += cost;
       }
@@ -179,7 +182,7 @@ exports.getHoursReport = async (req, res) => {
       groupBy: groupByRaw,
       currency,
       totals: {
-        visitCount: visits.length,
+        appointmentCount: appointments.length,
         hours: roundHours(totalHours),
         cost: roundMoney(totalCost),
         missingRateCount,

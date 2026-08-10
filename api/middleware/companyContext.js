@@ -5,38 +5,98 @@ const Client = require('../models/assets/Client');
 const { userIsAdminGroupMember, userHasPermission } = require('../services/rbacService');
 const { sendError, ERROR_CODES } = require('../utils/httpErrors');
 
-/**
- * Resolve company context from linked Staff / Maid / Client assets.
- * Preference order: Staff → Maid → Client.
- * @returns {Promise<{ company: object, profileKind: string, profile: object }|null>}
- */
-async function resolveUserCompanyContext(userId) {
-  if (!userId) return null;
+const KIND_RANK = { STAFF: 0, MAID: 1, CLIENT: 2 };
 
-  const [staff, maid, client] = await Promise.all([
-    Staff.findOne({ userId, active: true }).lean(),
-    Maid.findOne({ userId, active: true }).lean(),
-    Client.findOne({ userId, active: true }).lean(),
+/**
+ * List all active company memberships for a user (Staff / Maid / Client).
+ * When a user has multiple profile kinds in the same company, prefer Staff > Maid > Client.
+ * @returns {Promise<Array<{ company: object, profileKind: string, profile: object }>>}
+ */
+async function resolveUserMemberships(userId) {
+  if (!userId) return [];
+
+  const [staffRows, maidRows, clientRows] = await Promise.all([
+    Staff.find({ userId, active: true }).lean(),
+    Maid.find({ userId, active: true }).lean(),
+    Client.find({ userId, active: true }).lean(),
   ]);
 
-  const linked = staff
-    ? { profileKind: 'STAFF', profile: staff, companyId: staff.companyId }
-    : maid
-      ? { profileKind: 'MAID', profile: maid, companyId: maid.companyId }
-      : client
-        ? { profileKind: 'CLIENT', profile: client, companyId: client.companyId }
-        : null;
+  /** @type {Map<string, { profileKind: string, profile: object, companyId: any }>} */
+  const byCompany = new Map();
 
-  if (!linked) return null;
+  function consider(profileKind, profile) {
+    const key = String(profile.companyId);
+    const existing = byCompany.get(key);
+    if (!existing || KIND_RANK[profileKind] < KIND_RANK[existing.profileKind]) {
+      byCompany.set(key, { profileKind, profile, companyId: profile.companyId });
+    }
+  }
 
-  const company = await Company.findById(linked.companyId).lean();
-  if (!company) return null;
+  for (const row of staffRows) consider('STAFF', row);
+  for (const row of maidRows) consider('MAID', row);
+  for (const row of clientRows) consider('CLIENT', row);
 
-  return { company, profileKind: linked.profileKind, profile: linked.profile };
+  if (!byCompany.size) return [];
+
+  const companyIds = [...byCompany.values()].map((m) => m.companyId);
+  const companies = await Company.find({ _id: { $in: companyIds } }).lean();
+  const companyById = new Map(companies.map((c) => [String(c._id), c]));
+
+  const memberships = [];
+  for (const linked of byCompany.values()) {
+    const company = companyById.get(String(linked.companyId));
+    if (!company) continue;
+    memberships.push({
+      company,
+      profileKind: linked.profileKind,
+      profile: linked.profile,
+    });
+  }
+
+  memberships.sort((a, b) => {
+    const byName = String(a.company.name || '').localeCompare(String(b.company.name || ''));
+    if (byName !== 0) return byName;
+    return String(a.company._id).localeCompare(String(b.company._id));
+  });
+
+  return memberships;
+}
+
+/**
+ * Resolve company context from linked Staff / Maid / Client assets.
+ * @param {any} userId
+ * @param {string|null} [preferredCompanyId]
+ * @returns {Promise<{ company: object, profileKind: string, profile: object, memberships: array }|null>}
+ */
+async function resolveUserCompanyContext(userId, preferredCompanyId = null) {
+  const memberships = await resolveUserMemberships(userId);
+  if (!memberships.length) return null;
+
+  let selected = memberships[0];
+  if (preferredCompanyId) {
+    const match = memberships.find((m) => String(m.company._id) === String(preferredCompanyId));
+    if (match) selected = match;
+  }
+
+  return {
+    company: selected.company,
+    profileKind: selected.profileKind,
+    profile: selected.profile,
+    memberships,
+  };
+}
+
+function applyResolvedContext(req, resolved) {
+  req.company = resolved.company;
+  req.companyId = resolved.company._id;
+  req.profileKind = resolved.profileKind;
+  req.companyProfile = resolved.profile;
+  req.memberships = resolved.memberships || [];
 }
 
 /**
  * Attach company context when the user has a linked profile.
+ * Honors x-company-id / companyId when it matches a membership.
  * Does not fail if none (platform admin may not).
  */
 async function attachCompanyContext(req, _res, next) {
@@ -44,12 +104,10 @@ async function attachCompanyContext(req, _res, next) {
     if (!req.user) {
       return next();
     }
-    const resolved = await resolveUserCompanyContext(req.user._id);
+    const preferred = readCompanyOverrideId(req);
+    const resolved = await resolveUserCompanyContext(req.user._id, preferred);
     if (resolved) {
-      req.company = resolved.company;
-      req.companyId = resolved.company._id;
-      req.profileKind = resolved.profileKind;
-      req.companyProfile = resolved.profile;
+      applyResolvedContext(req, resolved);
     }
     return next();
   } catch (error) {
@@ -78,31 +136,30 @@ function requireCompany(options = {}) {
         return sendError(res, 401, 'Authentication required.', ERROR_CODES.NO_TOKEN);
       }
 
-      if (!req.company) {
-        const resolved = await resolveUserCompanyContext(req.user._id);
-        if (resolved) {
-          req.company = resolved.company;
-          req.companyId = resolved.company._id;
-          req.profileKind = resolved.profileKind;
-          req.companyProfile = resolved.profile;
-        }
-      }
-
-      if (req.company) {
-        if (req.company.status === 'SUSPENDED' && !allowAdminOverride) {
-          const isAdmin = await userIsAdminGroupMember(req.user);
-          if (!isAdmin) {
-            return sendError(res, 403, 'Company account is suspended.', {
-              code: 'COMPANY_SUSPENDED',
-            });
+      const preferred = readCompanyOverrideId(req);
+      const resolved = await resolveUserCompanyContext(req.user._id, preferred);
+      if (resolved) {
+        const preferredMatches =
+          !preferred || String(resolved.company._id) === String(preferred);
+        if (preferredMatches) {
+          applyResolvedContext(req, resolved);
+          if (req.company.status === 'SUSPENDED' && !allowAdminOverride) {
+            const isAdmin = await userIsAdminGroupMember(req.user);
+            if (!isAdmin) {
+              return sendError(res, 403, 'Company account is suspended.', {
+                code: 'COMPANY_SUSPENDED',
+              });
+            }
           }
+          return next();
         }
-        return next();
+        // preferred company is not a membership — allow admin/permission override below;
+        // otherwise fall back to the user's default membership.
       }
 
       const isAdmin = await userIsAdminGroupMember(req.user);
       if (allowAdminOverride && isAdmin) {
-        const overrideId = readCompanyOverrideId(req);
+        const overrideId = preferred;
         if (overrideId) {
           const company = await Company.findById(overrideId).lean();
           if (!company) {
@@ -112,13 +169,14 @@ function requireCompany(options = {}) {
           req.companyId = company._id;
           req.profileKind = null;
           req.companyProfile = null;
+          req.memberships = [];
           req.isPlatformAdmin = true;
           return next();
         }
       }
 
       // Users with company-level permissions but no linked profile can pass companyId.
-      const overrideId = readCompanyOverrideId(req);
+      const overrideId = preferred;
       if (overrideId) {
         const canView = await userHasPermission(req.user, 'COMPANY:VIEW', {
           resourceId: overrideId,
@@ -137,9 +195,17 @@ function requireCompany(options = {}) {
           req.companyId = company._id;
           req.profileKind = null;
           req.companyProfile = null;
+          req.memberships = [];
           if (isAdmin) req.isPlatformAdmin = true;
           return next();
         }
+      }
+
+      // Linked user whose preferred id was not a membership and who is not admin:
+      // use their default membership rather than failing.
+      if (resolved) {
+        applyResolvedContext(req, resolved);
+        return next();
       }
 
       return sendError(res, 403, 'No company context for this account.', {
@@ -172,6 +238,7 @@ function isClientProfile(req) {
 }
 
 module.exports = {
+  resolveUserMemberships,
   resolveUserCompanyContext,
   attachCompanyContext,
   requireCompany,
@@ -179,4 +246,5 @@ module.exports = {
   isStaffProfile,
   isMaidProfile,
   isClientProfile,
+  readCompanyOverrideId,
 };

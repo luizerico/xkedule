@@ -50,7 +50,8 @@ function createApp({ fallback } = {}) {
   app.use('/api/maids', require('./routes/maidRoutes'));
   app.use('/api/clients', require('./routes/clientRoutes'));
   app.use('/api/localities', require('./routes/localityRoutes'));
-  app.use('/api/visits', require('./routes/visitRoutes'));
+  app.use('/api/appointments', require('./routes/appointmentRoutes'));
+  app.use('/api/team-groups', require('./routes/teamGroupRoutes'));
   app.use('/api/notifications', require('./routes/notificationRoutes'));
 
   if (typeof fallback === 'function') {

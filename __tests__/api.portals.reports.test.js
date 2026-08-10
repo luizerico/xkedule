@@ -20,7 +20,7 @@ const Maid = require('../api/models/assets/Maid');
 const Client = require('../api/models/assets/Client');
 const Locality = require('../api/models/assets/Locality');
 const RatePeriod = require('../api/models/RatePeriod');
-const Visit = require('../api/models/Visit');
+const Appointment = require('../api/models/Appointment');
 const Permission = require('../api/models/Permission');
 const User = require('../api/models/User');
 const bcrypt = require('bcryptjs');
@@ -207,7 +207,7 @@ describe('Portals + hours report', () => {
     const fx = await seedPortalFixture();
     const staffToken = await login(app, fx.staff.user.username, fx.staff.password);
 
-    await Visit.create({
+    await Appointment.create({
       companyId: fx.company._id,
       maidIds: [fx.maid._id],
       clientId: fx.client._id,
@@ -230,7 +230,7 @@ describe('Portals + hours report', () => {
       .set('Authorization', `Bearer ${staffToken}`);
 
     expect(ok.status).toBe(200);
-    expect(ok.body.totals.visitCount).toBe(1);
+    expect(ok.body.totals.appointmentCount).toBe(1);
     expect(ok.body.totals.hours).toBe(2);
     expect(ok.body.totals.cost).toBe(60);
     expect(ok.body.rows).toHaveLength(1);
@@ -273,7 +273,7 @@ describe('Portals + hours report', () => {
     const fx = await seedPortalFixture();
     const staffToken = await login(app, fx.staff.user.username, fx.staff.password);
 
-    await Visit.create({
+    await Appointment.create({
       companyId: fx.company._id,
       maidIds: [fx.maid._id],
       clientId: fx.client._id,

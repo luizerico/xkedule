@@ -4,7 +4,7 @@ info:
   description: |
     REST API for authentication, groups, RBAC policies, domain-asset permissions,
     and multi-company maid SaaS domain APIs (companies, maids, clients, localities,
-    visits, notifications, hours reports).
+    appointments, notifications, hours reports).
 
     Tenant data is scoped by `companyId`. Domain routes derive company context from
     a linked Staff/Maid/Client asset profile (`profileKind`) via `requireCompany`.
@@ -39,7 +39,7 @@ tags:
   - name: Maids
   - name: Clients
   - name: Localities
-  - name: Visits
+  - name: Appointments
   - name: Notifications
   - name: CompanyReports
 
@@ -507,7 +507,7 @@ components:
       type: string
       enum: [ACTIVE, SUSPENDED]
 
-    VisitStatus:
+    AppointmentStatus:
       type: string
       enum: [SCHEDULED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW]
 
@@ -556,7 +556,7 @@ components:
       nullable: true
       description: >
         Legacy alias on `/api/auth/me`, derived from the linked asset profile
-        (at most one Staff/Maid/Client profile per user).
+        (at most one Staff/Maid/Client profile per company; a user may belong to multiple companies).
       properties:
         id:
           type: string
@@ -612,6 +612,19 @@ components:
           $ref: '#/components/schemas/MembershipSummary'
         company:
           $ref: '#/components/schemas/CompanySummary'
+        companies:
+          type: array
+          description: All companies the user is linked to (Staff/Maid/Client), ordered by name.
+          items:
+            allOf:
+              - $ref: '#/components/schemas/CompanySummary'
+              - type: object
+                properties:
+                  profileKind:
+                    type: string
+                    enum: [STAFF, MAID, CLIENT]
+                  profileId:
+                    type: string
         session:
           type: object
           nullable: true
@@ -699,6 +712,14 @@ components:
           type: string
         notes:
           type: string
+        workDayStart:
+          type: string
+          description: Default daily check-in time (HH:mm).
+          example: '09:00'
+        workDayEnd:
+          type: string
+          description: Default daily check-out time (HH:mm).
+          example: '17:00'
         createdAt:
           type: string
           format: date-time
@@ -734,7 +755,7 @@ components:
           type: string
           format: date-time
 
-    Visit:
+    Appointment:
       type: object
       properties:
         _id:
@@ -745,7 +766,7 @@ components:
           type: array
           items:
             type: string
-          description: One or more assigned maids. A visit requires at least one.
+          description: One or more assigned maids. An appointment requires at least one.
         teamGroupId:
           type: string
           nullable: true
@@ -802,9 +823,17 @@ components:
           format: date-time
           nullable: true
         status:
-          $ref: '#/components/schemas/VisitStatus'
+          $ref: '#/components/schemas/AppointmentStatus'
         notes:
           type: string
+        workDayStart:
+          type: string
+          nullable: true
+          description: Per-appointment override; defaults from locality.
+        workDayEnd:
+          type: string
+          nullable: true
+          description: Per-appointment override; defaults from locality.
         createdAt:
           type: string
           format: date-time
@@ -812,7 +841,7 @@ components:
           type: string
           format: date-time
 
-    VisitConflictError:
+    AppointmentConflictError:
       type: object
       description: 409 response when a maid in `maidIds` is already booked for an overlapping time window.
       properties:
@@ -820,7 +849,7 @@ components:
           type: string
         code:
           type: string
-          example: VISIT_CONFLICT
+          example: APPOINTMENT_CONFLICT
         conflicts:
           type: array
           items:
@@ -828,7 +857,7 @@ components:
             properties:
               maidId:
                 type: string
-              visitId:
+              appointmentId:
                 type: string
               scheduledStart:
                 type: string
@@ -848,7 +877,7 @@ components:
           type: string
         type:
           type: string
-          description: e.g. VISIT_CREATED, VISIT_UPDATED, VISIT_STARTED, VISIT_COMPLETED, VISIT_CANCELLED
+          description: e.g. APPOINTMENT_CREATED, APPOINTMENT_UPDATED, APPOINTMENT_STARTED, APPOINTMENT_COMPLETED, APPOINTMENT_CANCELLED
         title:
           type: string
         body:
@@ -887,7 +916,7 @@ components:
         totals:
           type: object
           properties:
-            visitCount:
+            appointmentCount:
               type: integer
             hours:
               type: number
@@ -912,7 +941,7 @@ components:
               clientName:
                 type: string
                 nullable: true
-              visitCount:
+              appointmentCount:
                 type: integer
               hours:
                 type: number
@@ -1117,7 +1146,7 @@ paths:
         '200':
           description: |
             Authenticated profile. Includes `membership` and `company` when the user
-            belongs to a tenant (v1: at most one membership per user).
+            belongs to a tenant (a user may belong to multiple companies).
           content:
             application/json:
               schema:
@@ -2710,6 +2739,14 @@ paths:
                   type: string
                 notes:
                   type: string
+                workDayStart:
+                  type: string
+                  description: Default daily check-in time (HH:mm).
+                  example: '09:00'
+                workDayEnd:
+                  type: string
+                  description: Default daily check-out time (HH:mm).
+                  example: '17:00'
       responses:
         '201':
           description: Created
@@ -2763,14 +2800,14 @@ paths:
         '200':
           description: Deleted
 
-  /api/visits:
+  /api/appointments:
     get:
-      tags: [Visits]
-      summary: List visits (role-scoped)
+      tags: [Appointments]
+      summary: List appointments (role-scoped)
       description: |
-        STAFF/admin see all company visits. MAID sees visits where they are in `maidIds`.
-        CLIENT sees own visits.
-      operationId: listVisits
+        STAFF/admin see all company appointments. MAID sees appointments where they are in `maidIds`.
+        CLIENT sees own appointments.
+      operationId: listAppointments
       security:
         - bearerAuth: []
       parameters:
@@ -2791,16 +2828,45 @@ paths:
             format: date-time
         - name: maidId
           in: query
-          description: Filter to visits containing this maid in `maidIds`.
+          description: Filter to appointments containing this maid in `maidIds`.
           schema:
             type: string
         - name: clientId
           in: query
           schema:
             type: string
+        - name: localityId
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 25
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [scheduledStart, scheduledEnd, status, createdAt, updatedAt]
+            default: scheduledStart
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
       responses:
         '200':
-          description: Paginated visits
+          description: Paginated appointments
           content:
             application/json:
               schema:
@@ -2809,7 +2875,7 @@ paths:
                   items:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Visit'
+                      $ref: '#/components/schemas/Appointment'
                   pagination:
                     $ref: '#/components/schemas/PaginationMeta'
         '403':
@@ -2819,13 +2885,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
     post:
-      tags: [Visits]
-      summary: Create visit (COMPANY:SCHEDULE)
+      tags: [Appointments]
+      summary: Create appointment (COMPANY:SCHEDULE)
       description: >
-        Requires at least one of `maidId`, `maidIds`, or `teamGroupId` (crew is the
+        Requires at least one of `maidId`, `maidIds`, `teamGroupId`, or `teamGroupIds` (crew is the
         union). Returns 409 with `conflicts[]` if any assigned maid already has an
-        overlapping SCHEDULED/CONFIRMED/IN_PROGRESS visit.
-      operationId: createVisit
+        overlapping SCHEDULED/CONFIRMED/IN_PROGRESS appointment.
+      operationId: createAppointment
       security:
         - bearerAuth: []
       requestBody:
@@ -2846,7 +2912,12 @@ paths:
                 teamGroupId:
                   type: string
                   nullable: true
-                  description: Group whose members are added to the visit crew.
+                  description: Convenience alias — merged into teamGroupIds.
+                teamGroupIds:
+                  type: array
+                  items:
+                    type: string
+                  description: Team groups whose maid members are added to the appointment crew.
                 clientId:
                   type: string
                 localityId:
@@ -2870,8 +2941,8 @@ paths:
               schema:
                 type: object
                 properties:
-                  visit:
-                    $ref: '#/components/schemas/Visit'
+                  appointment:
+                    $ref: '#/components/schemas/Appointment'
         '400':
           description: Validation error, or maidId/maidIds/teamGroupId missing or cross-tenant
           content:
@@ -2885,17 +2956,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
         '409':
-          description: A maid in maidIds already has an overlapping visit
+          description: A maid in maidIds already has an overlapping appointment
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VisitConflictError'
+                $ref: '#/components/schemas/AppointmentConflictError'
 
-  /api/visits/{id}:
+  /api/appointments/{id}:
     get:
-      tags: [Visits]
-      summary: Get visit
-      operationId: getVisit
+      tags: [Appointments]
+      summary: Get appointment
+      operationId: getAppointment
       security:
         - bearerAuth: []
       parameters:
@@ -2906,15 +2977,15 @@ paths:
             type: string
       responses:
         '200':
-          description: Visit
+          description: Appointment
         '403':
           description: Forbidden for this role scope
         '404':
           description: Not found
     patch:
-      tags: [Visits]
-      summary: Update visit schedule/status (COMPANY:SCHEDULE)
-      operationId: updateVisit
+      tags: [Appointments]
+      summary: Update appointment schedule/status (COMPANY:SCHEDULE)
+      operationId: updateAppointment
       security:
         - bearerAuth: []
       parameters:
@@ -2959,15 +3030,15 @@ paths:
         '400':
           description: Invalid transition or payload
         '409':
-          description: A maid in maidIds already has an overlapping visit
+          description: A maid in maidIds already has an overlapping appointment
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VisitConflictError'
+                $ref: '#/components/schemas/AppointmentConflictError'
     delete:
-      tags: [Visits]
-      summary: Delete SCHEDULED or CANCELLED visit (COMPANY:SCHEDULE)
-      operationId: deleteVisit
+      tags: [Appointments]
+      summary: Delete SCHEDULED or CANCELLED appointment (COMPANY:SCHEDULE)
+      operationId: deleteAppointment
       security:
         - bearerAuth: []
       parameters:
@@ -2980,11 +3051,14 @@ paths:
         '200':
           description: Deleted
 
-  /api/visits/{id}/check-in:
+  /api/appointments/{id}/check-in:
     post:
-      tags: [Visits]
+      tags: [Appointments]
       summary: Check in (staff or assigned maid)
-      operationId: checkInVisit
+      description: >
+        For multi-maid appointments, staff must pass `maidId`. Assigned maids
+        default to themselves. Optional `date` (YYYY-MM-DD) and `actualStart`.
+      operationId: checkInAppointment
       security:
         - bearerAuth: []
       parameters:
@@ -2993,15 +3067,33 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                maidId:
+                  type: string
+                date:
+                  type: string
+                  description: YYYY-MM-DD
+                actualStart:
+                  type: string
+                  format: date-time
       responses:
         '200':
           description: Status IN_PROGRESS (notifies client + staff)
 
-  /api/visits/{id}/check-out:
+  /api/appointments/{id}/check-out:
     post:
-      tags: [Visits]
+      tags: [Appointments]
       summary: Check out (staff or assigned maid)
-      operationId: checkOutVisit
+      description: >
+        For multi-maid appointments, staff must pass `maidId`. Appointment
+        becomes COMPLETED when every maid has checked out or been marked no-show
+        for each covered day.
+      operationId: checkOutAppointment
       security:
         - bearerAuth: []
       parameters:
@@ -3010,15 +3102,62 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                maidId:
+                  type: string
+                date:
+                  type: string
+                actualStart:
+                  type: string
+                  format: date-time
+                actualEnd:
+                  type: string
+                  format: date-time
       responses:
         '200':
-          description: Status COMPLETED (notifies client + staff)
+          description: Status COMPLETED when all maid-days are done
 
-  /api/visits/{id}/cancel:
+  /api/appointments/{id}/maid-no-show:
     post:
-      tags: [Visits]
-      summary: Cancel visit (COMPANY:SCHEDULE)
-      operationId: cancelVisit
+      tags: [Appointments]
+      summary: Mark a maid as no-show for a day
+      description: >
+        Marks one assigned maid as no-show for a covered date. When every maid
+        is no-show for all days, appointment status becomes NO_SHOW.
+      operationId: markMaidNoShow
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                maidId:
+                  type: string
+                date:
+                  type: string
+                  description: YYYY-MM-DD
+      responses:
+        '200':
+          description: Maid marked no-show
+
+  /api/appointments/{id}/cancel:
+    post:
+      tags: [Appointments]
+      summary: Cancel appointment (COMPANY:SCHEDULE)
+      operationId: cancelAppointment
       security:
         - bearerAuth: []
       parameters:
@@ -3115,8 +3254,8 @@ paths:
       tags: [CompanyReports]
       summary: Hours and cost report (COMPANY:REPORT)
       description: |
-        Aggregates COMPLETED visits in the date range. Hours use actualStart/actualEnd
-        (falling back to scheduled times). Cost = hours × maid RatePeriod in effect at visit start.
+        Aggregates COMPLETED appointments in the date range. Hours use actualStart/actualEnd
+        (falling back to scheduled times). Cost = hours × maid RatePeriod in effect at appointment start.
       operationId: getHoursReport
       security:
         - bearerAuth: []

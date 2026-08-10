@@ -32,7 +32,7 @@ const RESOURCE_ALIASES = {
   staff: 'STAFF',
   maids: 'MAID',
   localities: 'LOCALITY',
-  visits: 'VISIT',
+  appointments: 'APPOINTMENT',
   notifications: 'NOTIFICATION',
   permissions: 'PERMISSION',
   logs: 'LOG',
@@ -130,9 +130,9 @@ function deriveAction(method, path) {
   if (parts.includes('password') && upperMethod === 'POST') {
     return 'user.password_change';
   }
-  if (root === 'visits' && leaf === 'check-in') return 'visit.check_in';
-  if (root === 'visits' && leaf === 'check-out') return 'visit.check_out';
-  if (root === 'visits' && leaf === 'cancel') return 'visit.cancel';
+  if (root === 'appointments' && leaf === 'check-in') return 'appointment.check_in';
+  if (root === 'appointments' && leaf === 'check-out') return 'appointment.check_out';
+  if (root === 'appointments' && leaf === 'cancel') return 'appointment.cancel';
   if (root === 'maids' && parts.includes('rates')) {
     if (upperMethod === 'POST') return 'maid.rate_create';
     if (upperMethod === 'PATCH' || upperMethod === 'PUT') return 'maid.rate_update';

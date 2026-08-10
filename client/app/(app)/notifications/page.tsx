@@ -90,7 +90,7 @@ export default function NotificationsPage() {
               Notifications
             </h1>
             <p className="mt-2 text-sm text-[var(--muted)]">
-              In-app feed for visit lifecycle updates.
+              In-app feed for appointment lifecycle updates.
             </p>
           </div>
           <AccessPrimaryButton allowed onClick={() => void markAllRead()}>

@@ -417,8 +417,20 @@ exports.getCurrentUser = async (req, res) => {
   try {
     const fresh = await User.findById(req.user._id).select(USER_PUBLIC_EXCLUDE);
     const withGroups = await attachUserGroups(fresh || req.user);
-    const { resolveUserCompanyContext } = require('../middleware/companyContext');
-    const resolved = await resolveUserCompanyContext(req.user._id);
+    const {
+      resolveUserCompanyContext,
+      readCompanyOverrideId,
+    } = require('../middleware/companyContext');
+    const preferred = readCompanyOverrideId(req);
+    const resolved = await resolveUserCompanyContext(req.user._id, preferred);
+    const companies = (resolved?.memberships || []).map((m) => ({
+      id: m.company._id,
+      name: m.company.name,
+      status: m.company.status,
+      timezone: m.company.timezone,
+      profileKind: m.profileKind,
+      profileId: m.profile._id,
+    }));
 
     res.status(200).json({
       user: {
@@ -449,6 +461,7 @@ exports.getCurrentUser = async (req, res) => {
             timezone: resolved.company.timezone,
           }
         : null,
+      companies,
       // Legacy shape for older clients — role maps from profile kind.
       membership: resolved
         ? {

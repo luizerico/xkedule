@@ -32,6 +32,8 @@ function presentLocality(locality) {
     label: doc.name,
     address: doc.address,
     notes: doc.notes,
+    workDayStart: doc.workDayStart || '09:00',
+    workDayEnd: doc.workDayEnd || '17:00',
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -173,7 +175,7 @@ exports.getLocality = async (req, res) => {
 
 exports.createLocality = async (req, res) => {
   try {
-    const { clientId, name, address, notes } = req.validated;
+    const { clientId, name, address, notes, workDayStart, workDayEnd } = req.validated;
     const client = await assertClientInCompany(clientId, req.companyId);
     if (!client) {
       return sendError(res, 400, 'Client not found in this company.', ERROR_CODES.VALIDATION);
@@ -185,6 +187,8 @@ exports.createLocality = async (req, res) => {
       name,
       address: address || '',
       notes: notes || '',
+      workDayStart: workDayStart || '09:00',
+      workDayEnd: workDayEnd || '17:00',
       ownerId: req.user._id,
       createdBy: req.user._id,
       updatedBy: req.user._id,
@@ -216,7 +220,7 @@ exports.updateLocality = async (req, res) => {
       locality.clientId = req.validated.clientId;
     }
 
-    for (const key of ['name', 'address', 'notes']) {
+    for (const key of ['name', 'address', 'notes', 'workDayStart', 'workDayEnd']) {
       if (Object.prototype.hasOwnProperty.call(req.validated, key)) {
         locality[key] = req.validated[key];
       }

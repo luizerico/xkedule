@@ -180,6 +180,8 @@ describe('Company tenancy + master data', () => {
       .set('Authorization', `Bearer ${alphaToken}`)
       .send({ clientId, label: 'Alpha Site', address: '1 Main St' });
     expect(localityRes.status).toBe(201);
+    expect(localityRes.body.locality.workDayStart).toBe('09:00');
+    expect(localityRes.body.locality.workDayEnd).toBe('17:00');
 
     const rateRes = await request(app)
       .post(`/api/maids/${maidId}/rates`)
@@ -257,7 +259,7 @@ describe('Company tenancy + master data', () => {
     expect(res.body.code).toBe('NO_COMPANY');
   });
 
-  it('allows staff to add members by email and enforces single staff link', async () => {
+  it('allows staff to add members by email and supports multi-company staff', async () => {
     const owner = await seedStaffUser({
       username: 'owner2',
       email: 'owner2@example.com',
@@ -285,11 +287,18 @@ describe('Company tenancy + master data', () => {
     expect(ok.status).toBe(201);
     expect(ok.body.staff.kind).toBe('STAFF');
 
-    const conflict = await request(app)
+    const multi = await request(app)
       .post(`/api/companies/${owner.company._id}/members`)
       .set('Authorization', `Bearer ${token}`)
       .send({ email: other.user.email });
-    expect(conflict.status).toBe(409);
+    expect(multi.status).toBe(201);
+    expect(multi.body.staff.kind).toBe('STAFF');
+
+    const duplicate = await request(app)
+      .post(`/api/companies/${owner.company._id}/members`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ email: free.user.email });
+    expect(duplicate.status).toBe(409);
   });
 
   it('prevents cross-tenant locality client references', async () => {

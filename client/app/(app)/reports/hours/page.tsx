@@ -22,7 +22,7 @@ interface HoursRow {
   maidName: string | null;
   clientId: string | null;
   clientName: string | null;
-  visitCount: number;
+  appointmentCount: number;
   hours: number;
   cost: number;
   currency: string;
@@ -34,7 +34,7 @@ interface HoursReport {
   groupBy: string;
   currency: string;
   totals: {
-    visitCount: number;
+    appointmentCount: number;
     hours: number;
     cost: number;
     missingRateCount: number;
@@ -249,8 +249,8 @@ export default function HoursReportPage() {
         <>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-[var(--border)] px-4 py-3">
-              <p className="text-xs uppercase tracking-wide text-[var(--muted)]">Visits</p>
-              <p className="mt-1 text-2xl font-semibold">{report.totals.visitCount}</p>
+              <p className="text-xs uppercase tracking-wide text-[var(--muted)]">Appointments</p>
+              <p className="mt-1 text-2xl font-semibold">{report.totals.appointmentCount}</p>
             </div>
             <div className="rounded-xl border border-[var(--border)] px-4 py-3">
               <p className="text-xs uppercase tracking-wide text-[var(--muted)]">Hours</p>
@@ -265,7 +265,7 @@ export default function HoursReportPage() {
           </div>
           {report.totals.missingRateCount > 0 ? (
             <p className="text-sm text-amber-700">
-              {report.totals.missingRateCount} visit(s) had no matching rate period (cost counted as
+              {report.totals.missingRateCount} appointment(s) had no matching rate period (cost counted as
               0).
             </p>
           ) : null}
@@ -276,7 +276,7 @@ export default function HoursReportPage() {
                 <tr>
                   {showMaid ? <th className="px-4 py-3 font-medium">Maid</th> : null}
                   {showClient ? <th className="px-4 py-3 font-medium">Client</th> : null}
-                  <th className="px-4 py-3 font-medium">Visits</th>
+                  <th className="px-4 py-3 font-medium">Appointments</th>
                   <th className="px-4 py-3 font-medium">Hours</th>
                   <th className="px-4 py-3 font-medium">Cost</th>
                 </tr>
@@ -303,7 +303,7 @@ export default function HoursReportPage() {
                       {showClient ? (
                         <td className="px-4 py-3">{row.clientName || '—'}</td>
                       ) : null}
-                      <td className="px-4 py-3">{row.visitCount}</td>
+                      <td className="px-4 py-3">{row.appointmentCount}</td>
                       <td className="px-4 py-3">{row.hours}</td>
                       <td className="px-4 py-3">{formatMoney(row.cost, row.currency)}</td>
                     </tr>
